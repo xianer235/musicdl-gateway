@@ -9,6 +9,7 @@ import "errors"
 // 错误码常量。客户端按 code 分支处理，改字符串等于改接口契约。
 const (
 	CodeUnauthorized        = "unauthorized"
+	CodeInvalidRequest      = "invalid_request"
 	CodeNotFound            = "not_found"
 	CodeRateLimited         = "rate_limited"
 	CodeUpstreamUnreachable = "upstream_unreachable"
@@ -65,6 +66,14 @@ var (
 		Status:  404,
 		Code:    CodeNotFound,
 		Message: "资源不存在",
+	}
+	// ErrInvalidRequest 用于客户端传了不合法参数（缺 id、url 不是 http 等）。
+	// 02 文档 I 节没有这一条，是因为阶段一还没有带参数的接口；
+	// 参数错误必须能和 404/502 区分开，否则 App 无法定位是自己传错了。
+	ErrInvalidRequest = &Error{
+		Status:  400,
+		Code:    CodeInvalidRequest,
+		Message: "请求参数不正确",
 	}
 	ErrRateLimited = &Error{
 		Status:  429,

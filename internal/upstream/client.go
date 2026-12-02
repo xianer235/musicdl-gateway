@@ -204,8 +204,11 @@ func (c *Client) raw(ctx context.Context, r Request) (*http.Response, error) {
 	if rid := httpx.GetRequestID(ctx); rid != "" {
 		req.Header.Set(httpx.HeaderRequestID, rid)
 	}
-	// 上游是自家容器，不压缩能省一次解压；但保留默认 gzip 对 HTML 页面更省流量。
-	req.Header.Set("Accept-Encoding", "gzip")
+	// 不在这里设 Accept-Encoding：
+	// Go 的 transport 只有在"自己加上 gzip 头"时才自动解压响应。
+	// 一旦我们手动设了这个头，解压责任就落到调用方——阶段二解析 JSON 时
+	// 就是踩了这个坑（gzip 魔数 0x1f 被当成 JSON 首个字符）。
+	// 需要明文流的调用方（音频）会显式传 identity，那时 transport 按要求不压缩也不解压。
 
 	resp, err := c.hc.Do(req)
 	if err != nil {

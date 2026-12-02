@@ -4,19 +4,25 @@ App 与 music-dl 之间的聚合网关。App 只跟它说话，由它维护上�
 
 方案文档在 `../musicdl-app/`（`03-技术方案.md` 是总方案，`02-网关功能清单.md` 是接口细节）。
 
-## 当前进度：阶段一（网关骨架 + C1 登录态）
+## 当前进度：阶段二（本地库与播放）
 
-已完成：
+已完成（阶段一）：
 
 - 配置全部走环境变量，启动时校验，错误信息可直接照着改
 - JSON lines 结构化日志（含 requestId、路径、状态码、耗时、来源 IP；不记 token 与 Cookie）
 - 统一错误体 `{"error":{"code","message","hint","requestId"}}`，错误码与 `02` 文档 I 节一致
 - `GET /livez`、`GET /healthz`、`GET /api/version`
 - **C1**：启动即登录 music-dl，持有 Cookie；上游返回未登录信号时自动重登一次再重试；重登失败进入冷却并让 healthz 变红
-- 单元测试覆盖登录成功/密码错/无 Cookie/自动重登/并发只登一次
 - GitHub Actions 推 tag 自动构建多架构镜像 → `ghcr.io/xianer235/musicdl-gateway`
 
-未做（按方案顺序）：搜索、播放、流代理、本地库、下载入队。
+已完成（阶段二）：
+
+- **D1** `GET /api/library/tracks`：整库缓存在内存（5 分钟），支持 `offset/limit/q/sort`
+- **B1** `GET /api/play/local/{id}`：本地曲目直接签播放地址，不走上游 `/inspect` 预检
+- **B2** `GET /api/stream/{token}`：音频流透传，**完整支持 Range**（206 + Content-Range）
+- **D3** `GET /api/cover?url=`：封面代理，拒绝内网地址
+
+未做（按方案顺序）：搜索、榜单、歌单（这三个上游只给 HTML 网页，要写解析器）、下载入队。
 
 ## 环境变量
 
@@ -214,6 +220,33 @@ curl -s -H "Authorization: Bearer $TOKEN" \
 
 看到 `status: ok` 且 `auth.valid: true`，阶段一的验收就过了。
 
+### 7. 阶段二验收（本地库与播放）
+
+```bash
+TOKEN=你填的 GATEWAY_TOKEN
+B=http://127.0.0.1:8090
+
+# 1) 本地库列表：应看到 total=1128（你库里的数量）和一部分歌曲
+curl -s -H "Authorization: Bearer $TOKEN" "$B/api/library/tracks?limit=3"
+
+# 2) 搜一首歌
+curl -s -H "Authorization: Bearer $TOKEN" "$B/api/library/tracks?q=晚安"
+
+# 3) 取播放地址（把 id 换成上一步返回的 id）
+curl -s -H "Authorization: Bearer $TOKEN" "$B/api/play/local/<id>"
+# 返回里有 url 和 path，url 可以直接丢给播放器
+
+# 4) 验证 Range：必须是 206 且 Content-Range 正确
+curl -s -o /dev/null -D - -r 0-1023 "<上一步的 url>" | head -6
+```
+
+第 4 步看到 `HTTP/1.1 206` 和 `Content-Range: bytes 0-1023/11570217` 就说明
+进度条能拖了 —— 这是播放器做 seek 的唯一依赖。
+
+> 通过 `https://` 域名访问时，`url` 里的协议要显示 `https`。它靠反代的
+> `X-Forwarded-Proto` 判断；如果显示成 `http://`，iOS 的 ATS 会拒绝播放，
+> 需要在反代里补 `proxy_set_header X-Forwarded-Proto $scheme;`。
+
 ## 接口约定
 
 | 端点 | 鉴权 | 说明 |
@@ -221,6 +254,28 @@ curl -s -H "Authorization: Bearer $TOKEN" \
 | `GET /livez` | 否 | 进程存活，供容器探针。只回 `ok` |
 | `GET /healthz` | 是 | 网关版本、上游可达性、登录态 |
 | `GET /api/version` | 是 | 网关版本 |
+| `GET /api/library/tracks` | 是 | 本地库列表，`offset`/`limit`/`q`/`sort` |
+| `GET /api/play/local/{id}` | 是 | 取播放地址，返回带签名的 `url` |
+| `GET /api/stream/{token}` | **否** | 音频流，令牌在 URL 里 |
+| `GET /api/cover?url=` | 是 | 封面代理 |
+
+### 为什么 `/api/stream` 不校验 Bearer
+
+它的凭证就是 URL 里的签名：`/api/play` 用 `GATEWAY_TOKEN` 派生出的 HMAC 密钥签发，
+载荷含曲目参数和 10 分钟后的过期时间，篡改任何一个字符都会 401。
+
+这样做是因为 iOS 的 `AVPlayer` 设自定义请求头要绕 `AVURLAsset` 的 options，
+链路多一层坑；而签名 URL 播放器、下载器、外部播放器都能直接用，和 S3 预签名一个思路。
+
+代价是 URL 泄露即可播放 10 分钟。所以令牌短、只含曲目参数、不含任何账号信息。
+
+### 本地库缓存
+
+`/api/library/tracks` 首次请求会向上游翻页拉全量（实测 1128 首 = 2 次请求，约 0.7 秒），
+之后 5 分钟内走内存缓存。缓存的意义不只是省请求：`/api/play` 只收到一个 `id`，
+要靠缓存补齐 `name/artist/extra` 才能拼出上游的流地址，否则每次播放都得重扫全库。
+
+上游临时挂掉时会继续用旧缓存（列表少几首新歌），而不是让 App 直接打不开。
 
 `/healthz` **无论上游好坏都返回 HTTP 200**，健康状态放在 body 的 `status` 字段。
 原因：App 的「测试连接」要靠状态码分辨三类失败 —— 401 令牌错、200+`degraded` 网关通而上游不通、请求根本发不出去则是地址填错。用 503 会让这三种情况糊成一个。
