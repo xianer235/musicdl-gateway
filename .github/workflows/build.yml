@@ -28,6 +28,8 @@ jobs:
           # 直接用 go.mod 里声明的最低版本，保证和"用户环境最低要求"一致
           go-version-file: go.mod
           cache: true
+          # 本项目只用标准库、没有 go.sum，默认会找不到依赖文件而缓存失效
+          cache-dependency-path: go.mod
 
       - name: 静态检查
         run: go vet ./...
