@@ -1,45 +1,41 @@
-# 网关服务定义 —— 直接粘贴到你现有的 music-dl compose 文件里用。
+# 网关服务定义 —— 直接粘贴到你现有 music-dl 的 compose 文件里。
 #
-# 为什么必须合并：网关要用服务名 `music-dl` 访问上游，只有同处一个
-# compose 文件（或同一自定义网络）才能解析这个名字。
+# 不用 .env 文件，所有值都直接写在这里。只有两处需要你改：
+#   ① GATEWAY_TOKEN          —— App 里要填同一个值
+#   ② MUSICDL_ADMIN_PASSWORD —— 你的 music-dl 密码
 #
-# 用法（README「部署到 NAS」有完整步骤）：
-#   1. 打开 NAS 上 music-dl 的 compose 文件；
-#   2. 把下面 gateway 这一段整体粘贴到 services: 下面，music-dl 段别动；
-#   3. 在同一个目录的 .env 里填 GATEWAY_TOKEN / MUSICDL_ADMIN_*；
-#   4. docker compose pull gateway && docker compose up -d gateway
-#
-# 如果你的 compose 用了自定义网络（networks: 段），网关必须加入同一个网络，
-# 否则 http://music-dl:8080 会报「no such host」。见 compose.example.yml。
+# 为什么必须合并到同一个 compose：网关要用服务名 `music-dl` 访问上游，
+# 只有在同一个 compose（或同一个自定义网络）里才能解析这个名字。
 services:
   gateway:
-    # 默认拉 GitHub Actions 构建好的多架构镜像（amd64 / arm64 自动匹配）。
-    # 改了代码想本地验证时：
-    #   docker build -t musicdl-gateway:local .
-    #   GATEWAY_IMAGE=musicdl-gateway:local docker compose up -d gateway
-    image: ${GATEWAY_IMAGE:-ghcr.io/xianer235/musicdl-gateway:latest}
+    # GitHub Actions 构建好的多架构镜像，amd64 / arm64 自动匹配
+    image: ghcr.io/xianer235/musicdl-gateway:latest
     container_name: musicdl-gateway
     restart: unless-stopped
     environment:
-      # 上游地址默认用 compose 服务名。
-      # 若你的 music-dl 服务名不叫 music-dl（比如叫 musicdl），在 .env 里覆盖：
-      #   MUSICDL_BASE_URL=http://musicdl:8080
-      MUSICDL_BASE_URL: ${MUSICDL_BASE_URL:-http://music-dl:8080}
-      MUSICDL_ADMIN_USERNAME: ${MUSICDL_ADMIN_USERNAME:?请在 .env 里设置}
-      MUSICDL_ADMIN_PASSWORD: ${MUSICDL_ADMIN_PASSWORD:?请在 .env 里设置}
-      GATEWAY_TOKEN: ${GATEWAY_TOKEN:?请在 .env 里设置}
+      # ① 网关令牌：随便敲一串字母数字，30 位左右即可。
+      #    下面是占位值，能直接跑起来，但**反代到公网前必须改掉**。
+      GATEWAY_TOKEN: musicdl-gw-CHANGE-ME-20261103
+      # ② music-dl 的管理员密码。填错时 healthz 会显示「上游拒绝了账号密码」
+      MUSICDL_ADMIN_USERNAME: admin
+      MUSICDL_ADMIN_PASSWORD: CHANGE-ME
+
+      # ---- 以下不用动 ----
+      # 上游地址。你的服务名不叫 music-dl（比如叫 musicdl）时才改这里
+      MUSICDL_BASE_URL: http://music-dl:8080
       GATEWAY_PORT: 8080
-      MUSICDL_TIMEOUT: ${MUSICDL_TIMEOUT:-10s}
-      GATEWAY_LOG_LEVEL: ${GATEWAY_LOG_LEVEL:-info}
-      # 日志时间用本地时区，否则默认 UTC，看日志要自己加 8 小时。
-      # 镜像里已内置时区数据，不用装 tzdata。
-      TZ: ${TZ:-Asia/Shanghai}
+      MUSICDL_TIMEOUT: 10s
+      GATEWAY_LOG_LEVEL: info
+      # 日志时间用本地时区，否则默认 UTC，看日志要自己加 8 小时
+      TZ: Asia/Shanghai
+
     ports:
-      # 宿主机端口错开 music-dl 的 8080。NAS 上 8090 被占了就在 .env 改 GATEWAY_HOST_PORT。
-      - "${GATEWAY_HOST_PORT:-8090}:8080"
+      # 左边是宿主机端口，和 music-dl 的 8080 错开。被占用了改左边的数字
+      - "8090:8080"
+
     logging:
       driver: json-file
       options:
-        # 单核小机器上日志必须有上限，否则会像之前的 auth.log 一样把磁盘撑爆
+        # 小内存机器上日志必须有上限，否则会像之前的 auth.log 一样把磁盘撑爆
         max-size: "10m"
         max-file: "3"

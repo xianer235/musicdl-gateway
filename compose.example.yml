@@ -18,7 +18,7 @@ services:
     volumes:
       - ./data:/app/data
     # ↓ 跟网关有关的两点：
-    #   1) 服务名必须是 music-dl（或在 .env 里把 MUSICDL_BASE_URL 指向真实服务名）
+    #   1) 服务名必须是 music-dl（或把网关的 MUSICDL_BASE_URL 指向真实服务名）
     #   2) 不需要把 8080 暴露到宿主机，网关走容器内网访问
     expose:
       - "8080"
@@ -32,9 +32,9 @@ services:
     environment:
       # 走容器内网，不经过宿主机，所以用服务名 + 容器端口
       MUSICDL_BASE_URL: http://music-dl:8080
-      MUSICDL_ADMIN_USERNAME: ${MUSICDL_ADMIN_USERNAME}
-      MUSICDL_ADMIN_PASSWORD: ${MUSICDL_ADMIN_PASSWORD}
-      GATEWAY_TOKEN: ${GATEWAY_TOKEN}
+      MUSICDL_ADMIN_USERNAME: admin
+      MUSICDL_ADMIN_PASSWORD: 你的music-dl密码
+      GATEWAY_TOKEN: 自己敲一串30位左右的字母数字
       GATEWAY_PORT: 8080
       MUSICDL_TIMEOUT: 10s
       GATEWAY_LOG_LEVEL: info
@@ -76,9 +76,9 @@ networks:
 #       image: ghcr.io/xianer235/musicdl-gateway:latest
 #       environment:
 #         MUSICDL_BASE_URL: http://music-dl:8080
-#         MUSICDL_ADMIN_USERNAME: ${MUSICDL_ADMIN_USERNAME}
-#         MUSICDL_ADMIN_PASSWORD: ${MUSICDL_ADMIN_PASSWORD}
-#         GATEWAY_TOKEN: ${GATEWAY_TOKEN}
+#         MUSICDL_ADMIN_USERNAME: admin
+#         MUSICDL_ADMIN_PASSWORD: 你的music-dl密码
+#         GATEWAY_TOKEN: 自己敲一串30位左右的字母数字
 #         TZ: Asia/Shanghai
 #       ports:
 #         - "8090:8080"

@@ -22,7 +22,7 @@ App 与 music-dl 之间的聚合网关。App 只跟它说话，由它维护上�
 
 | 变量 | 必填 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| `GATEWAY_TOKEN` | 是 | — | 下发给 App 的 Bearer 令牌，至少 16 字符。`openssl rand -hex 32` |
+| `GATEWAY_TOKEN` | 是 | — | 下发给 App 的 Bearer 令牌，至少 16 字符 |
 | `MUSICDL_ADMIN_USERNAME` | 是 | — | music-dl 管理员账号 |
 | `MUSICDL_ADMIN_PASSWORD` | 是 | — | 同上，密码里的空格会保留 |
 | `MUSICDL_BASE_URL` | 否 | `http://music-dl:8080` | 上游地址，同 compose 服务名即可 |
@@ -32,7 +32,7 @@ App 与 music-dl 之间的聚合网关。App 只跟它说话，由它维护上�
 | `GATEWAY_LOG_LEVEL` | 否 | `info` | `debug` / `info` / `warn` / `error` |
 | `TZ` | 否 | `Asia/Shanghai` | 容器时区，只影响日志里的时间戳 |
 
-另有三个属于 compose 层、不参与程序逻辑的变量，写在 `.env` 里即可：`GATEWAY_HOST_PORT`（宿主机端口，默认 8090）、`GATEWAY_IMAGE`（镜像地址，默认 `:latest`）、`MUSICDL_SWITCH_THRESHOLD`（换源阈值，阶段一未生效）。
+这些值**直接写在 compose 文件的 `environment:` 里**，不需要 `.env`。`docker-compose.yml` 里已经填好默认值，通常只改 `GATEWAY_TOKEN` 和 `MUSICDL_ADMIN_PASSWORD` 两行。
 
 缺 `GATEWAY_TOKEN` 会直接启动失败（宁可起不来，也不要跑出一个用默认令牌的服务）。
 没配账号密码仍能启动，但 healthz 显示 `degraded`，后续下载类接口会返回 503 —— 方便你一眼看出是"配置没填"而不是"程序坏了"。
@@ -110,19 +110,26 @@ go test ./internal/upstream -run 'Relogin|Concurrent' -v
 docker inspect music-dl --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'
 ```
 
-**如果 music-dl 的服务名不叫 `music-dl`**（比如叫 `musicdl`），在 `.env` 里加一行：
+**如果 music-dl 的服务名不叫 `music-dl`**（比如叫 `musicdl`），把粘贴进去那段里的这一行改掉：
 
-```bash
-MUSICDL_BASE_URL=http://musicdl:8080
+```yaml
+      MUSICDL_BASE_URL: http://musicdl:8080
 ```
 
-### 2. 配置
+### 2. 改两行配置
 
-```bash
-cp .env.example .env
-# 填 GATEWAY_TOKEN、MUSICDL_ADMIN_USERNAME、MUSICDL_ADMIN_PASSWORD
-openssl rand -hex 32        # 生成令牌
+就在刚粘贴的那段里，改这两行：
+
+```yaml
+      # ① 网关令牌：随便敲一串字母数字，30 位左右。App 里要填同一个值
+      GATEWAY_TOKEN: musicdl-gw-CHANGE-ME-20261103
+      # ② music-dl 的管理员密码
+      MUSICDL_ADMIN_PASSWORD: CHANGE-ME
 ```
+
+其余都有默认值，不用动。密码里如果含 `$` 号，要写成 `$$`（compose 会把单个 `$` 当变量引用）。
+
+**这个 compose 文件现在含明文密码，别提交到公开仓库。**
 
 ### 3. 拉镜像启动
 
@@ -133,10 +140,10 @@ docker compose pull gateway
 docker compose up -d gateway
 ```
 
-默认 `latest`。想锁版本就在 `.env` 里写：
+默认拉 `latest`。想锁版本就把那段的 `image:` 改成具体版本：
 
-```bash
-GATEWAY_IMAGE=ghcr.io/xianer235/musicdl-gateway:0.1.0
+```yaml
+    image: ghcr.io/xianer235/musicdl-gateway:0.1.0
 ```
 
 镜像同时提供 `linux/amd64` 和 `linux/arm64`，Docker 会自动挑匹配的那份，不用管 NAS 是什么架构。
@@ -165,15 +172,21 @@ docker compose pull gateway && docker compose up -d gateway
 
 ### 5. 改代码后本地验证
 
+镜像地址在 compose 里是写死的，本地验证时直接把它改成自建标签：
+
 ```bash
 docker build -t musicdl-gateway:local .
-GATEWAY_IMAGE=musicdl-gateway:local docker compose up -d gateway
+# 把 compose 里的 image: 临时改成 musicdl-gateway:local，然后
+docker compose up -d gateway
 ```
+
+验证完记得改回 `ghcr.io/xianer235/musicdl-gateway:latest`。
 
 ### 6. 验收
 
 ```bash
-TOKEN=$(grep ^GATEWAY_TOKEN .env | cut -d= -f2)
+# TOKEN 换成你 compose 里填的那个 GATEWAY_TOKEN
+TOKEN=musicdl-gw-CHANGE-ME-20261103
 
 curl -s http://127.0.0.1:8090/livez                     # ok
 curl -s -o /dev/null -w '%{http_code}\n' \
