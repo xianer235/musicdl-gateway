@@ -1,0 +1,10 @@
+# 编译产物
+/bin/
+/gateway
+
+# 本地环境变量（含账号密码与令牌）
+.env
+.env.local
+
+# 系统文件
+.DS_Store

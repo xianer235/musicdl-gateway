@@ -1,0 +1,176 @@
+# musicdl-gateway
+
+App 与 music-dl 之间的聚合网关。App 只跟它说话，由它维护上游管理员登录态、把上游 HTML 解析成统一 JSON、代理音频流。
+
+方案文档在 `../musicdl-app/`（`03-技术方案.md` 是总方案，`02-网关功能清单.md` 是接口细节）。
+
+## 当前进度：阶段一（网关骨架 + C1 登录态）
+
+已完成：
+
+- 配置全部走环境变量，启动时校验，错误信息可直接照着改
+- JSON lines 结构化日志（含 requestId、路径、状态码、耗时、来源 IP；不记 token 与 Cookie）
+- 统一错误体 `{"error":{"code","message","hint","requestId"}}`，错误码与 `02` 文档 I 节一致
+- `GET /livez`、`GET /healthz`、`GET /api/version`
+- **C1**：启动即登录 music-dl，持有 Cookie；上游返回未登录信号时自动重登一次再重试；重登失败进入冷却并让 healthz 变红
+- 单元测试覆盖登录成功/密码错/无 Cookie/自动重登/并发只登一次
+
+未做（按方案顺序）：搜索、播放、流代理、本地库、下载入队。
+
+## 环境变量
+
+| 变量 | 必填 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `GATEWAY_TOKEN` | 是 | — | 下发给 App 的 Bearer 令牌，至少 16 字符。`openssl rand -hex 32` |
+| `MUSICDL_ADMIN_USERNAME` | 是 | — | music-dl 管理员账号 |
+| `MUSICDL_ADMIN_PASSWORD` | 是 | — | 同上，密码里的空格会保留 |
+| `MUSICDL_BASE_URL` | 否 | `http://music-dl:8080` | 上游地址，同 compose 服务名即可 |
+| `GATEWAY_PORT` | 否 | `8080` | 容器内监听端口 |
+| `MUSICDL_TIMEOUT` | 否 | `10s` | 单次上游请求超时（Go 时长格式） |
+| `MUSICDL_SWITCH_THRESHOLD` | 否 | `0.75` | 换源分数阈值，阶段一读出但未使用 |
+| `GATEWAY_LOG_LEVEL` | 否 | `info` | `debug` / `info` / `warn` / `error` |
+
+缺 `GATEWAY_TOKEN` 会直接启动失败（宁可起不来，也不要跑出一个用默认令牌的服务）。
+没配账号密码仍能启动，但 healthz 显示 `degraded`，后续下载类接口会返回 503 —— 方便你一眼看出是"配置没填"而不是"程序坏了"。
+
+## 本机跑起来（不需要 NAS）
+
+需要 Go 1.22+。本机装在 `~/development/go`，PATH 已加进 `~/.zshrc`。
+
+```bash
+# 终端 1：假上游（模拟 music-dl 的登录行为）
+go run ./tools/fake-musicdl -addr 127.0.0.1:18080 -user admin -pass admin
+
+# 终端 2：网关指向假上游
+export MUSICDL_BASE_URL=http://127.0.0.1:18080
+export MUSICDL_ADMIN_USERNAME=admin
+export MUSICDL_ADMIN_PASSWORD=admin
+export GATEWAY_TOKEN=dev-token-0123456789abcdef
+export GATEWAY_PORT=18090
+go run ./cmd/gateway
+```
+
+验收四条：
+
+```bash
+# 1. 不带令牌 → 401 unauthorized
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18090/healthz
+
+# 2. 带令牌 → status=ok，auth.valid=true
+curl -s -H "Authorization: Bearer dev-token-0123456789abcdef" \
+     http://127.0.0.1:18090/healthz
+
+# 3. 让上游会话全部失效，模拟"music-dl 重启"
+curl -s http://127.0.0.1:18080/__expire
+
+# 4. 停掉假上游后，healthz 应变 degraded 且 reachable=false
+#    restart 假上游后 reachable 自动恢复
+```
+
+自动重登本身在阶段一没有业务接口可触发（healthz 的探测刻意不碰登录态，否则每次探活都会误判成"会话失效"），由测试覆盖：
+
+```bash
+go test ./internal/upstream -run 'Relogin|Concurrent' -v
+```
+
+## 部署到 NAS
+
+网关必须和 music-dl 在**同一个 compose** 里，才能用服务名 `music-dl` 直连。
+
+### 1. 合并 compose
+
+打开你现有的 music-dl compose 文件，把本仓库 `docker-compose.yml` 里的 `gateway:` 整段粘贴到 `services:` 下面（`music-dl` 段不要动）。
+粘贴后网关会自动加入该 compose 的默认网络，`http://music-dl:8080` 天然可达。
+
+注意 `depends_on` 不需要加：网关启动时不阻塞等上游，连不上会自己每 60 秒重试并在 healthz 里显示状态。
+
+### 2. 配置
+
+```bash
+cp .env.example .env
+# 填 GATEWAY_TOKEN、MUSICDL_ADMIN_USERNAME、MUSICDL_ADMIN_PASSWORD
+openssl rand -hex 32        # 生成令牌
+```
+
+拿不准 NAS 的 CPU 架构就先看一眼：
+
+```bash
+uname -m      # x86_64 → amd64；aarch64 → arm64
+```
+
+### 3. 构建并启动
+
+在 NAS 上直接构建（简单，但小内存机器编译会慢）：
+
+```bash
+docker compose up -d --build gateway
+```
+
+或者在 Mac 上交叉编译后传过去（NAS 内存小于 2G 时更稳）：
+
+```bash
+docker buildx build --platform linux/amd64 \
+  --build-arg VERSION=0.1.0 -o type=docker,dest=gateway.tar .
+scp gateway.tar nas:/tmp/ && ssh nas 'docker load -i /tmp/gateway.tar'
+```
+
+### 4. 验收
+
+```bash
+TOKEN=$(grep ^GATEWAY_TOKEN .env | cut -d= -f2)
+
+curl -s http://127.0.0.1:8090/livez                     # ok
+curl -s -o /dev/null -w '%{http_code}\n' \
+     http://127.0.0.1:8090/healthz                     # 401（没带令牌，正常）
+curl -s -H "Authorization: Bearer $TOKEN" \
+     http://127.0.0.1:8090/healthz                     # 见下方示例
+```
+
+期望输出：
+
+```json
+{
+  "status": "ok",
+  "version": "0.1.0",
+  "uptimeSeconds": 12,
+  "upstream": {
+    "reachable": true,
+    "statusCode": 200,
+    "latencyMs": 3,
+    "version": null,
+    "auth": { "configured": true, "valid": true, "lastLoginAt": "2026-12-03T05:30:00+08:00" }
+  }
+}
+```
+
+看到 `status: ok` 且 `auth.valid: true`，阶段一的验收就过了。
+
+## 接口约定
+
+| 端点 | 鉴权 | 说明 |
+| --- | --- | --- |
+| `GET /livez` | 否 | 进程存活，供容器探针。只回 `ok` |
+| `GET /healthz` | 是 | 网关版本、上游可达性、登录态 |
+| `GET /api/version` | 是 | 网关版本 |
+
+`/healthz` **无论上游好坏都返回 HTTP 200**，健康状态放在 body 的 `status` 字段。
+原因：App 的「测试连接」要靠状态码分辨三类失败 —— 401 令牌错、200+`degraded` 网关通而上游不通、请求根本发不出去则是地址填错。用 503 会让这三种情况糊成一个。
+
+## 已知限制（有意为之，不是 bug）
+
+1. **`auth.valid` 是被动判定**：music-dl 没有"查询当前登录是否有效"的只读接口，网关只能依据"上次登录成功 + 之后没被上游拒绝过"来推断。如果上游重启导致会话失效，healthz 可能短暂显示 `valid: true`，直到下一次真正需要登录的请求自动重登。不做假探测，是因为唯一能探的页面本来就是登录墙，探一次就会误判一次。
+2. **上游版本给 `null`**：music-dl 未提供版本接口，不编造。
+3. **`/healthz` 会真的请求一次上游**（`GET /music`，3 秒超时）。频繁探活会带来额外请求，容器探针请用 `/livez`。
+4. **镜像约 23MB**，比方案里"<20MB"略高。多出来的主要是 alpine 的 busybox —— 留着是为了出问题时能 `docker exec -it musicdl-gateway sh` 进去看。换 distroless/scratch 能压到 15MB 以下，但会同时失去 shell 和 wget 探针，不值得。
+
+## 目录结构
+
+```
+cmd/gateway/          程序入口（配置、日志、启动、优雅关闭）
+cmd/                  预留其他可执行
+internal/config/      环境变量解析与校验
+internal/httpx/       统一 JSON/错误体、中间件（requestId、日志、鉴权、panic）
+internal/upstream/    上游客户端 + 登录态维护（C1）
+internal/server/      路由与 /healthz
+tools/fake-musicdl/   本地联调用的假上游
+```

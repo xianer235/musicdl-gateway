@@ -1,0 +1,32 @@
+# 网关服务定义。
+#
+# 单独 up 只能起网关，它连不上 music-dl —— 因为不在同一个 compose 网络里。
+# 正确用法见 README「部署到 NAS」：把下面 gateway 这一段整体粘贴进
+# 你现有的 music-dl compose 文件，让两个服务同处一个网络。
+services:
+  gateway:
+    build:
+      context: .
+      args:
+        VERSION: ${GATEWAY_VERSION:-0.1.0}
+    image: musicdl-gateway:${GATEWAY_VERSION:-0.1.0}
+    container_name: musicdl-gateway
+    restart: unless-stopped
+    environment:
+      # 上游地址默认用 compose 服务名，与 music-dl 服务同名即可直连
+      MUSICDL_BASE_URL: ${MUSICDL_BASE_URL:-http://music-dl:8080}
+      MUSICDL_ADMIN_USERNAME: ${MUSICDL_ADMIN_USERNAME:?请在 .env 里设置}
+      MUSICDL_ADMIN_PASSWORD: ${MUSICDL_ADMIN_PASSWORD:?请在 .env 里设置}
+      GATEWAY_TOKEN: ${GATEWAY_TOKEN:?请在 .env 里设置}
+      GATEWAY_PORT: 8080
+      MUSICDL_TIMEOUT: ${MUSICDL_TIMEOUT:-10s}
+      GATEWAY_LOG_LEVEL: ${GATEWAY_LOG_LEVEL:-info}
+    ports:
+      # 宿主机端口错开 music-dl 的 8080
+      - "${GATEWAY_HOST_PORT:-8090}:8080"
+    logging:
+      driver: json-file
+      options:
+        # 单核小机器上日志必须有上限，否则会像之前的 auth.log 一样把磁盘撑爆
+        max-size: "10m"
+        max-file: "3"
