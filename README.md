@@ -93,12 +93,6 @@ cp .env.example .env
 openssl rand -hex 32        # 生成令牌
 ```
 
-拿不准 NAS 的 CPU 架构就先看一眼：
-
-```bash
-uname -m      # x86_64 → amd64；aarch64 → arm64
-```
-
 ### 3. 拉镜像启动
 
 镜像由 GitHub Actions 自动构建并推送到 GHCR，**NAS 上不需要编译**：

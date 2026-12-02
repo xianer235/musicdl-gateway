@@ -1,0 +1,18 @@
+# 构建上下文要排除的东西。
+# 最关键的是 .env：里面有账号密码和令牌，一旦进了构建上下文，
+# 即使多阶段构建最终镜像里没有它，build cache 层里也会留着。
+.env
+.env.*
+!.env.example
+
+.git
+.github
+bin/
+gateway
+
+# 文档与开发辅助，不影响编译
+*.md
+Makefile
+docker-compose.yml
+
+.DS_Store
