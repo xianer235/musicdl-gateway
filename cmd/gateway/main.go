@@ -20,9 +20,9 @@ import (
 	// （那个包约 3MB），靠这一行让 TZ=Asia/Shanghai 生效，日志时间才是本地时间。
 	_ "time/tzdata"
 
-	"github.com/xianer/musicdl-gateway/internal/config"
-	"github.com/xianer/musicdl-gateway/internal/server"
-	"github.com/xianer/musicdl-gateway/internal/upstream"
+	"github.com/xianer235/musicdl-gateway/internal/config"
+	"github.com/xianer235/musicdl-gateway/internal/server"
+	"github.com/xianer235/musicdl-gateway/internal/upstream"
 )
 
 // version 通过 -ldflags "-X main.version=..." 注入，默认 dev。

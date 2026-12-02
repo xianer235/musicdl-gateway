@@ -21,8 +21,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/xianer/musicdl-gateway/internal/config"
-	"github.com/xianer/musicdl-gateway/internal/httpx"
+	"github.com/xianer235/musicdl-gateway/internal/config"
+	"github.com/xianer235/musicdl-gateway/internal/httpx"
 )
 
 // Client 是访问 music-dl 的唯一入口。

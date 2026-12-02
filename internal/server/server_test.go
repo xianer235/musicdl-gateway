@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xianer/musicdl-gateway/internal/config"
-	"github.com/xianer/musicdl-gateway/internal/httpx"
-	"github.com/xianer/musicdl-gateway/internal/upstream"
+	"github.com/xianer235/musicdl-gateway/internal/config"
+	"github.com/xianer235/musicdl-gateway/internal/httpx"
+	"github.com/xianer235/musicdl-gateway/internal/upstream"
 )
 
 const testToken = "test-token-0123456789abcdef"

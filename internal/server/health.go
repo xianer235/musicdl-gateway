@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/xianer/musicdl-gateway/internal/httpx"
-	"github.com/xianer/musicdl-gateway/internal/upstream"
+	"github.com/xianer235/musicdl-gateway/internal/httpx"
+	"github.com/xianer235/musicdl-gateway/internal/upstream"
 )
 
 // healthHandler 实现 GET /healthz。

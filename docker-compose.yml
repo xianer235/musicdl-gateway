@@ -5,11 +5,11 @@
 # 你现有的 music-dl compose 文件，让两个服务同处一个网络。
 services:
   gateway:
-    build:
-      context: .
-      args:
-        VERSION: ${GATEWAY_VERSION:-0.1.0}
-    image: musicdl-gateway:${GATEWAY_VERSION:-0.1.0}
+    # 默认拉 GitHub Actions 构建好的多架构镜像（amd64 / arm64 自动匹配）。
+    # 改了代码想本地验证时：
+    #   docker build -t musicdl-gateway:local .
+    #   GATEWAY_IMAGE=musicdl-gateway:local docker compose up -d
+    image: ${GATEWAY_IMAGE:-ghcr.io/xianer235/musicdl-gateway:latest}
     container_name: musicdl-gateway
     restart: unless-stopped
     environment:

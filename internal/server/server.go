@@ -12,9 +12,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/xianer/musicdl-gateway/internal/config"
-	"github.com/xianer/musicdl-gateway/internal/httpx"
-	"github.com/xianer/musicdl-gateway/internal/upstream"
+	"github.com/xianer235/musicdl-gateway/internal/config"
+	"github.com/xianer235/musicdl-gateway/internal/httpx"
+	"github.com/xianer235/musicdl-gateway/internal/upstream"
 )
 
 // Deps 是路由需要的依赖。

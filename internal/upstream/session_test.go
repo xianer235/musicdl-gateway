@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xianer/musicdl-gateway/internal/config"
-	"github.com/xianer/musicdl-gateway/internal/httpx"
+	"github.com/xianer235/musicdl-gateway/internal/config"
+	"github.com/xianer235/musicdl-gateway/internal/httpx"
 )
 
 const (

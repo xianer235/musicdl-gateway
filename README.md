@@ -14,6 +14,7 @@ App 与 music-dl 之间的聚合网关。App 只跟它说话，由它维护上�
 - `GET /livez`、`GET /healthz`、`GET /api/version`
 - **C1**：启动即登录 music-dl，持有 Cookie；上游返回未登录信号时自动重登一次再重试；重登失败进入冷却并让 healthz 变红
 - 单元测试覆盖登录成功/密码错/无 Cookie/自动重登/并发只登一次
+- GitHub Actions 推 tag 自动构建多架构镜像 → `ghcr.io/xianer235/musicdl-gateway`
 
 未做（按方案顺序）：搜索、播放、流代理、本地库、下载入队。
 
@@ -98,23 +99,53 @@ openssl rand -hex 32        # 生成令牌
 uname -m      # x86_64 → amd64；aarch64 → arm64
 ```
 
-### 3. 构建并启动
+### 3. 拉镜像启动
 
-在 NAS 上直接构建（简单，但小内存机器编译会慢）：
-
-```bash
-docker compose up -d --build gateway
-```
-
-或者在 Mac 上交叉编译后传过去（NAS 内存小于 2G 时更稳）：
+镜像由 GitHub Actions 自动构建并推送到 GHCR，**NAS 上不需要编译**：
 
 ```bash
-docker buildx build --platform linux/amd64 \
-  --build-arg VERSION=0.1.0 -o type=docker,dest=gateway.tar .
-scp gateway.tar nas:/tmp/ && ssh nas 'docker load -i /tmp/gateway.tar'
+docker compose pull gateway
+docker compose up -d gateway
 ```
 
-### 4. 验收
+默认 `latest`。想锁版本就在 `.env` 里写：
+
+```bash
+GATEWAY_IMAGE=ghcr.io/xianer235/musicdl-gateway:0.1.0
+```
+
+镜像同时提供 `linux/amd64` 和 `linux/arm64`，Docker 会自动挑匹配的那份，不用管 NAS 是什么架构。
+
+### 4. 发新版
+
+```bash
+git tag v0.1.0          # 版本号自增
+git push origin v0.1.0  # 触发 GitHub Actions 构建
+```
+
+推完去 Actions 页面看进度（约 2 分钟）。构建成功会产出这几个 tag：
+
+| tag | 用途 |
+| --- | --- |
+| `0.1.0` | 精确版本，生产用这个 |
+| `0.1` | 小版本线，自动跟到 0.1.x |
+| `latest` | 最新 tag |
+| `main` / `sha-abc1234` | 每次推 main 都出，用于试未发版的功能 |
+
+NAS 上升级：
+
+```bash
+docker compose pull gateway && docker compose up -d gateway
+```
+
+### 5. 改代码后本地验证
+
+```bash
+docker build -t musicdl-gateway:local .
+GATEWAY_IMAGE=musicdl-gateway:local docker compose up -d gateway
+```
+
+### 6. 验收
 
 ```bash
 TOKEN=$(grep ^GATEWAY_TOKEN .env | cut -d= -f2)

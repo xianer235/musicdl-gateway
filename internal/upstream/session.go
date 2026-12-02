@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/xianer/musicdl-gateway/internal/httpx"
+	"github.com/xianer235/musicdl-gateway/internal/httpx"
 )
 
 // 登录相关常量。
