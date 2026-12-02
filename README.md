@@ -30,6 +30,9 @@ App 与 music-dl 之间的聚合网关。App 只跟它说话，由它维护上�
 | `MUSICDL_TIMEOUT` | 否 | `10s` | 单次上游请求超时（Go 时长格式） |
 | `MUSICDL_SWITCH_THRESHOLD` | 否 | `0.75` | 换源分数阈值，阶段一读出但未使用 |
 | `GATEWAY_LOG_LEVEL` | 否 | `info` | `debug` / `info` / `warn` / `error` |
+| `TZ` | 否 | `Asia/Shanghai` | 容器时区，只影响日志里的时间戳 |
+
+另有三个属于 compose 层、不参与程序逻辑的变量，写在 `.env` 里即可：`GATEWAY_HOST_PORT`（宿主机端口，默认 8090）、`GATEWAY_IMAGE`（镜像地址，默认 `:latest`）、`MUSICDL_SWITCH_THRESHOLD`（换源阈值，阶段一未生效）。
 
 缺 `GATEWAY_TOKEN` 会直接启动失败（宁可起不来，也不要跑出一个用默认令牌的服务）。
 没配账号密码仍能启动，但 healthz 显示 `degraded`，后续下载类接口会返回 503 —— 方便你一眼看出是"配置没填"而不是"程序坏了"。
@@ -84,6 +87,34 @@ go test ./internal/upstream -run 'Relogin|Concurrent' -v
 粘贴后网关会自动加入该 compose 的默认网络，`http://music-dl:8080` 天然可达。
 
 注意 `depends_on` 不需要加：网关启动时不阻塞等上游，连不上会自己每 60 秒重试并在 healthz 里显示状态。
+
+两个文件的分工：
+
+| 文件 | 用途 |
+| --- | --- |
+| `docker-compose.yml` | **要粘贴的就是这段**，只有 `gateway:` 一个服务 |
+| `compose.example.yml` | 参考示例，展示合并后的完整样子、自定义网络、以及「网关独立成一份 compose」的写法 |
+
+**如果你的 compose 里已经有 `networks:` 段**，粘贴后还要给 `gateway` 补上网络名，否则两个服务在不同网络里，`http://music-dl:8080` 会报 `no such host`：
+
+```yaml
+  gateway:
+    # ...其余不变
+    networks:
+      - musicdl          # 换成你 music-dl 段里写的那个网络名
+```
+
+拿不准就用这条命令看 music-dl 实际在哪个网络：
+
+```bash
+docker inspect music-dl --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'
+```
+
+**如果 music-dl 的服务名不叫 `music-dl`**（比如叫 `musicdl`），在 `.env` 里加一行：
+
+```bash
+MUSICDL_BASE_URL=http://musicdl:8080
+```
 
 ### 2. 配置
 

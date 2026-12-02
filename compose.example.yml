@@ -1,0 +1,94 @@
+# ============================================================================
+# 参考示例：网关合并进 music-dl compose 之后，整体长什么样。
+#
+# 这只是给你对照看的，不要整份覆盖你现有的 compose 文件。
+# 真要动手，只把 docker-compose.yml 里 gateway 那一段粘贴进去。
+#
+# music-dl 段里的内容按你 NAS 上的实际情况填，我只写了跟网关相关的关键点。
+# ============================================================================
+
+services:
+  music-dl:
+    # ← 这一整段是你原来的，原样保留，不要因为这份示例改动它
+    image: your-registry/music-dl:latest
+    container_name: music-dl
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+    volumes:
+      - ./data:/app/data
+    # ↓ 跟网关有关的两点：
+    #   1) 服务名必须是 music-dl（或在 .env 里把 MUSICDL_BASE_URL 指向真实服务名）
+    #   2) 不需要把 8080 暴露到宿主机，网关走容器内网访问
+    expose:
+      - "8080"
+    networks:
+      - musicdl
+
+  gateway:
+    image: ghcr.io/xianer235/musicdl-gateway:latest
+    container_name: musicdl-gateway
+    restart: unless-stopped
+    environment:
+      # 走容器内网，不经过宿主机，所以用服务名 + 容器端口
+      MUSICDL_BASE_URL: http://music-dl:8080
+      MUSICDL_ADMIN_USERNAME: ${MUSICDL_ADMIN_USERNAME}
+      MUSICDL_ADMIN_PASSWORD: ${MUSICDL_ADMIN_PASSWORD}
+      GATEWAY_TOKEN: ${GATEWAY_TOKEN}
+      GATEWAY_PORT: 8080
+      MUSICDL_TIMEOUT: 10s
+      GATEWAY_LOG_LEVEL: info
+      TZ: Asia/Shanghai
+    ports:
+      # 只有网关需要暴露到宿主机，App 连这个端口
+      - "8090:8080"
+    networks:
+      - musicdl
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  # 同一个 compose 文件里共享一个网络，名字随意。两个服务都要列在 networks 下，
+  # 否则会各自落到默认网络里，互相解析不到名字。
+  musicdl:
+    driver: bridge
+
+
+# ============================================================================
+# 场景二：网关不想放进 music-dl 的 compose 文件（比如分两个仓库管理）
+#
+# 那就把 music-dl 现有的网络声明成 external，网关这边引用同一个网络。
+#
+# 先查 music-dl 实际用的网络名（通常是「目录名_网络名」）：
+#   docker inspect music-dl --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}'
+#
+# music-dl 那份 compose 里：
+#   networks:
+#     musicdl:
+#       name: musicdl_net        # 固定名字，不然会被加上目录前缀
+#
+# 网关这份 compose（放在任意目录）：
+#   services:
+#     gateway:
+#       image: ghcr.io/xianer235/musicdl-gateway:latest
+#       environment:
+#         MUSICDL_BASE_URL: http://music-dl:8080
+#         MUSICDL_ADMIN_USERNAME: ${MUSICDL_ADMIN_USERNAME}
+#         MUSICDL_ADMIN_PASSWORD: ${MUSICDL_ADMIN_PASSWORD}
+#         GATEWAY_TOKEN: ${GATEWAY_TOKEN}
+#         TZ: Asia/Shanghai
+#       ports:
+#         - "8090:8080"
+#       networks:
+#         - musicdl
+#   networks:
+#     musicdl:
+#       name: musicdl_net
+#       external: true
+#
+# 注意：external 网络下不能靠 compose 自动建网络，顺序上 music-dl 要先起过
+# 至少一次，网络才会存在。
+# ============================================================================

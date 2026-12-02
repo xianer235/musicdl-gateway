@@ -1,19 +1,29 @@
-# 网关服务定义。
+# 网关服务定义 —— 直接粘贴到你现有的 music-dl compose 文件里用。
 #
-# 单独 up 只能起网关，它连不上 music-dl —— 因为不在同一个 compose 网络里。
-# 正确用法见 README「部署到 NAS」：把下面 gateway 这一段整体粘贴进
-# 你现有的 music-dl compose 文件，让两个服务同处一个网络。
+# 为什么必须合并：网关要用服务名 `music-dl` 访问上游，只有同处一个
+# compose 文件（或同一自定义网络）才能解析这个名字。
+#
+# 用法（README「部署到 NAS」有完整步骤）：
+#   1. 打开 NAS 上 music-dl 的 compose 文件；
+#   2. 把下面 gateway 这一段整体粘贴到 services: 下面，music-dl 段别动；
+#   3. 在同一个目录的 .env 里填 GATEWAY_TOKEN / MUSICDL_ADMIN_*；
+#   4. docker compose pull gateway && docker compose up -d gateway
+#
+# 如果你的 compose 用了自定义网络（networks: 段），网关必须加入同一个网络，
+# 否则 http://music-dl:8080 会报「no such host」。见 compose.example.yml。
 services:
   gateway:
     # 默认拉 GitHub Actions 构建好的多架构镜像（amd64 / arm64 自动匹配）。
     # 改了代码想本地验证时：
     #   docker build -t musicdl-gateway:local .
-    #   GATEWAY_IMAGE=musicdl-gateway:local docker compose up -d
+    #   GATEWAY_IMAGE=musicdl-gateway:local docker compose up -d gateway
     image: ${GATEWAY_IMAGE:-ghcr.io/xianer235/musicdl-gateway:latest}
     container_name: musicdl-gateway
     restart: unless-stopped
     environment:
-      # 上游地址默认用 compose 服务名，与 music-dl 服务同名即可直连
+      # 上游地址默认用 compose 服务名。
+      # 若你的 music-dl 服务名不叫 music-dl（比如叫 musicdl），在 .env 里覆盖：
+      #   MUSICDL_BASE_URL=http://musicdl:8080
       MUSICDL_BASE_URL: ${MUSICDL_BASE_URL:-http://music-dl:8080}
       MUSICDL_ADMIN_USERNAME: ${MUSICDL_ADMIN_USERNAME:?请在 .env 里设置}
       MUSICDL_ADMIN_PASSWORD: ${MUSICDL_ADMIN_PASSWORD:?请在 .env 里设置}
@@ -21,8 +31,11 @@ services:
       GATEWAY_PORT: 8080
       MUSICDL_TIMEOUT: ${MUSICDL_TIMEOUT:-10s}
       GATEWAY_LOG_LEVEL: ${GATEWAY_LOG_LEVEL:-info}
+      # 日志时间用本地时区，否则默认 UTC，看日志要自己加 8 小时。
+      # 镜像里已内置时区数据，不用装 tzdata。
+      TZ: ${TZ:-Asia/Shanghai}
     ports:
-      # 宿主机端口错开 music-dl 的 8080
+      # 宿主机端口错开 music-dl 的 8080。NAS 上 8090 被占了就在 .env 改 GATEWAY_HOST_PORT。
       - "${GATEWAY_HOST_PORT:-8090}:8080"
     logging:
       driver: json-file
