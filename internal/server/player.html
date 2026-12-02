@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14161a">
+<title>网关自检</title>
+<style>
+  :root{
+    --bg:#14161a; --panel:#1c1f26; --line:#2a2f3a;
+    --fg:#e8eaed; --dim:#9aa3b2; --accent:#4c8dff;
+    --ok:#3ecf8e; --warn:#f0b429; --err:#f26d6d;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{
+    margin:0;background:var(--bg);color:var(--fg);
+    font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+    padding-bottom:env(safe-area-inset-bottom);
+  }
+  .wrap{max-width:720px;margin:0 auto;padding:16px 16px 24px}
+  h1{font-size:17px;font-weight:600;margin:0 0 12px;display:flex;align-items:center;gap:8px}
+  h1 .dot{width:8px;height:8px;border-radius:50%;background:var(--dim);flex:none}
+  .dot.ok{background:var(--ok);box-shadow:0 0 8px rgba(62,207,142,.6)}
+  .dot.warn{background:var(--warn)}
+  .dot.err{background:var(--err)}
+
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+  .row{display:flex;gap:8px}
+  input{
+    flex:1;min-width:0;background:#0f1115;border:1px solid var(--line);color:var(--fg);
+    border-radius:9px;padding:10px 12px;font-size:15px;font-family:inherit;
+  }
+  input:focus{outline:none;border-color:var(--accent)}
+  button{
+    background:var(--accent);color:#fff;border:0;border-radius:9px;padding:10px 16px;
+    font-size:15px;font-family:inherit;font-weight:500;cursor:pointer;white-space:nowrap;
+  }
+  button:disabled{opacity:.45;cursor:default}
+  button.ghost{background:transparent;border:1px solid var(--line);color:var(--dim)}
+
+  .status{font-size:13.5px;line-height:1.65;word-break:break-word}
+  .status .k{color:var(--dim)}
+  .status .line{margin:2px 0}
+  .tag{display:inline-block;padding:1px 7px;border-radius:5px;font-size:12px;font-weight:500}
+  .tag.ok{background:rgba(62,207,142,.14);color:var(--ok)}
+  .tag.warn{background:rgba(240,180,41,.14);color:var(--warn)}
+  .tag.err{background:rgba(242,109,109,.14);color:var(--err)}
+
+  .hint{font-size:12.5px;color:var(--dim);margin-top:8px;line-height:1.6}
+  .hint code{background:#0f1115;padding:1px 5px;border-radius:4px;font-size:12px}
+
+  ul{list-style:none;margin:0;padding:0}
+  li{
+    display:flex;align-items:center;gap:12px;padding:11px 12px;
+    border-radius:10px;cursor:pointer;
+  }
+  li:active{background:#232833}
+  li.playing{background:rgba(76,141,255,.12)}
+  li.playing .t{color:var(--accent)}
+  .no{
+    width:28px;height:28px;flex:none;border-radius:7px;background:#0f1115;
+    display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--dim);
+  }
+  li.playing .no{color:var(--accent)}
+  .meta{min-width:0;flex:1}
+  .t{font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .s{font-size:12.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+  .d{font-size:12px;color:var(--dim);flex:none;font-variant-numeric:tabular-nums}
+
+  #playerBar{
+    position:sticky;bottom:0;background:var(--panel);border:1px solid var(--line);
+    border-radius:12px;padding:10px 12px;margin-top:12px;display:none;
+  }
+  #playerBar.show{display:block}
+  #nowTitle{font-size:13.5px;margin-bottom:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  audio{width:100%;height:38px}
+  .empty{color:var(--dim);font-size:13.5px;text-align:center;padding:24px 0}
+  .toast{
+    position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);
+    background:#2a2f3a;color:var(--fg);padding:9px 16px;border-radius:20px;font-size:13.5px;
+    max-width:88vw;text-align:center;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9;
+  }
+  .toast.show{opacity:1}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1><span class="dot" id="dot"></span><span>网关自检</span></h1>
+
+  <div class="card">
+    <div class="row">
+      <input id="token" type="password" placeholder="网关令牌（GATEWAY_TOKEN）" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button id="save">连接</button>
+    </div>
+    <div class="hint">令牌存在本机浏览器里，不会发到别处。</div>
+    <div class="status" id="status" style="margin-top:12px"></div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <input id="q" type="search" placeholder="搜歌名 / 歌手 / 专辑" autocomplete="off">
+      <button id="searchBtn" class="ghost">搜索</button>
+    </div>
+    <div id="listInfo" class="hint"></div>
+  </div>
+
+  <div class="card" style="padding:6px">
+    <ul id="list"><li class="empty" style="cursor:default">先填令牌并点「连接」</li></ul>
+    <button id="more" class="ghost" style="width:100%;margin:6px 0 0;display:none">加载更多</button>
+  </div>
+
+  <div id="playerBar">
+    <div id="nowTitle"></div>
+    <audio id="audio" controls preload="none"></audio>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+  var LS = 'musicdl_gw_token';
+  var S = { token:'', tracks:[], offset:0, limit:100, total:0, cur:-1, q:'' };
+
+  var $ = function(id){ return document.getElementById(id); };
+  var audio = $('audio');
+
+  function toast(msg){
+    var t = $('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(t._h);
+    t._h = setTimeout(function(){ t.classList.remove('show'); }, 2600);
+  }
+
+  function setDot(kind){ $('dot').className = 'dot ' + (kind || ''); }
+
+  function fmtDur(s){
+    s = Math.round(s || 0);
+    if(!s) return '';
+    var m = Math.floor(s / 60), r = s % 60;
+    return m + ':' + (r < 10 ? '0' : '') + r;
+  }
+
+  function api(path, opt){
+    opt = opt || {};
+    opt.headers = Object.assign({ 'Authorization': 'Bearer ' + S.token }, opt.headers || {});
+    return fetch(path, opt).then(function(res){
+      return res.text().then(function(txt){
+        var data = null;
+        try { data = txt ? JSON.parse(txt) : null; } catch(e){}
+        if(!res.ok){
+          var e = new Error((data && data.error && data.error.message) || ('HTTP ' + res.status));
+          e.status = res.status;
+          e.body = data;
+          throw e;
+        }
+        return data;
+      });
+    });
+  }
+
+  // ---- 状态面板：先确认"网关通、上游通、登录态有效" ----
+  function checkHealth(){
+    $('status').innerHTML = '<span class="k">正在检查…</span>';
+    api('/healthz').then(function(d){
+      var ok = d.status === 'ok';
+      setDot(ok ? 'ok' : 'warn');
+      var auth = d.upstream && d.upstream.auth || {};
+      var up = d.upstream || {};
+      var rows = [];
+      rows.push('<div class="line">网关版本 <b>' + (d.version || '?') + '</b>'
+        + ' <span class="tag ' + (ok ? 'ok' : 'warn') + '">' + (d.status || '?') + '</span></div>');
+      rows.push('<div class="line"><span class="k">上游可达</span> '
+        + (up.reachable ? '<span class="tag ok">是</span>' : '<span class="tag err">否</span>')
+        + (up.statusCode ? ' <span class="k">HTTP ' + up.statusCode + ' · ' + up.latencyMs + 'ms</span>' : '')
+        + '</div>');
+      rows.push('<div class="line"><span class="k">music-dl 登录态</span> '
+        + (auth.valid ? '<span class="tag ok">已登录</span>' : '<span class="tag err">未登录</span>')
+        + (auth.lastLoginAt ? ' <span class="k">' + new Date(auth.lastLoginAt).toLocaleString() + '</span>' : '')
+        + '</div>');
+      if(up.reason) rows.push('<div class="line"><span class="k">原因</span> ' + up.reason + '</div>');
+      if(auth.lastError) rows.push('<div class="line"><span class="k">登录错误</span> ' + auth.lastError + '</div>');
+      $('status').innerHTML = rows.join('');
+      if(ok) loadTracks(true);
+    }).catch(function(e){
+      setDot('err');
+      var msg = e.message || '请求失败';
+      var extra = '';
+      if(e.status === 401){
+        extra = '令牌不对。请到 NAS 上核对 <code>GATEWAY_TOKEN</code>，注意不要带空格。';
+      } else if(e.status === 404){
+        extra = '这个网关版本还没有自检接口，先更新镜像（见下方说明）。';
+      } else if(!e.status){
+        extra = '连不上网关。检查网页地址是否写对、隧道是否在线。';
+      }
+      $('status').innerHTML = '<div class="line"><span class="tag err">' + msg + '</span></div>'
+        + '<div class="line k">' + extra + '</div>';
+    });
+  }
+
+  // ---- 列表 ----
+  function loadTracks(reset){
+    if(reset){ S.offset = 0; S.tracks = []; }
+    var url = '/api/library/tracks?limit=' + S.limit + '&offset=' + S.offset;
+    if(S.q) url += '&q=' + encodeURIComponent(S.q);
+    $('listInfo').textContent = '加载中…';
+    api(url).then(function(d){
+      S.total = d.total;
+      if(reset) S.tracks = [];
+      S.tracks = S.tracks.concat(d.tracks);
+      S.offset = S.tracks.length;
+      renderList();
+      var info = '共 ' + d.total + ' 首';
+      if(S.q) info += '，匹配「' + S.q + '」';
+      info += '，已显示 ' + S.tracks.length + ' 首';
+      $('listInfo').textContent = info;
+      $('more').style.display = (d.hasMore ? 'block' : 'none');
+      setDot('ok');
+    }).catch(function(e){
+      $('listInfo').textContent = '';
+      $('list').innerHTML = '<li class="empty" style="cursor:default">'
+        + (e.status === 404 ? '接口不存在 —— 网关镜像还是旧版，先更新镜像'
+                            : '加载失败：' + e.message) + '</li>';
+      if(e.status !== 404) toast('加载失败：' + e.message);
+    });
+  }
+
+  function renderList(){
+    var ul = $('list');
+    ul.innerHTML = '';
+    if(!S.tracks.length){
+      ul.innerHTML = '<li class="empty" style="cursor:default">没有找到歌曲</li>';
+      return;
+    }
+    S.tracks.forEach(function(t, i){
+      var li = document.createElement('li');
+      if(i === S.cur) li.className = 'playing';
+      var sub = [t.artist, t.album].filter(Boolean).join(' · ');
+      li.innerHTML =
+        '<div class="no">' + (i === S.cur ? '♪' : (i + 1)) + '</div>' +
+        '<div class="meta"><div class="t"></div><div class="s"></div></div>' +
+        '<div class="d">' + fmtDur(t.duration) + '</div>';
+      li.querySelector('.t').textContent = t.title || '(无名)';
+      li.querySelector('.s').textContent = sub || '未知歌手';
+      li.onclick = function(){ play(i); };
+      ul.appendChild(li);
+    });
+  }
+
+  // ---- 播放 ----
+  function play(i){
+    var t = S.tracks[i];
+    if(!t) return;
+    S.cur = i;
+    $('nowTitle').textContent = (t.title || '') + ' — ' + (t.artist || '未知');
+    $('playerBar').classList.add('show');
+    $('listInfo').textContent = '正在取播放地址…';
+    api('/api/play/local/' + encodeURIComponent(t.id)).then(function(d){
+      audio.src = d.path || d.url;
+      audio.play().then(function(){
+        $('listInfo').textContent = '正在播放（拖动进度条可验证断点续传）';
+      }).catch(function(err){
+        $('listInfo').textContent = '浏览器拦截了自动播放，点一下播放器上的三角按钮';
+      });
+      renderList();
+    }).catch(function(e){
+      $('listInfo').textContent = '取播放地址失败：' + e.message;
+      toast('播放失败：' + e.message);
+    });
+  }
+
+  audio.addEventListener('ended', function(){
+    if(S.cur >= 0 && S.cur + 1 < S.tracks.length) play(S.cur + 1);
+  });
+  audio.addEventListener('error', function(){
+    if(!audio.src) return;
+    $('listInfo').textContent = '音频加载失败 —— 上游取流失败或播放地址已过期（10 分钟有效），重新点一次这首歌';
+  });
+
+  // ---- 事件 ----
+  $('save').onclick = function(){
+    var v = $('token').value.trim();
+    if(!v){ toast('请先填令牌'); return; }
+    S.token = v;
+    try { localStorage.setItem(LS, v); } catch(e){}
+    checkHealth();
+  };
+  $('token').addEventListener('keydown', function(e){
+    if(e.key === 'Enter') $('save').click();
+  });
+  $('searchBtn').onclick = function(){
+    S.q = $('q').value.trim();
+    loadTracks(true);
+  };
+  $('q').addEventListener('keydown', function(e){
+    if(e.key === 'Enter') $('searchBtn').click();
+  });
+  $('more').onclick = function(){ loadTracks(false); };
+
+  // ---- 启动 ----
+  var saved = '';
+  try { saved = localStorage.getItem(LS) || ''; } catch(e){}
+  if(saved){
+    S.token = saved;
+    $('token').value = saved;
+    checkHealth();
+  }
+})();
+</script>
+</body>
+</html>

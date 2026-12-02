@@ -48,6 +48,8 @@ func main() {
 	mux.HandleFunc("/music/login", s.handleLogin)
 	mux.HandleFunc("/music", s.handleIndex)
 	mux.HandleFunc("/music/api/downloads/queue", s.handleQueue)
+	mux.HandleFunc("/music/local_music", s.handleLocalMusic)
+	mux.HandleFunc("/music/download", s.handleDownload)
 	mux.HandleFunc("/__expire", s.handleExpire)
 	mux.HandleFunc("/__state", s.handleState)
 

@@ -222,6 +222,25 @@ curl -s -H "Authorization: Bearer $TOKEN" \
 
 ### 7. 阶段二验收（本地库与播放）
 
+**最简单的方式：浏览器打开自检页**（不需要任何命令行工具）
+
+```
+https://你的网关域名/player
+```
+
+如果网关只在内网，就是 `http://NAS的IP:8090/player`。
+
+打开后：
+
+1. 输入 `GATEWAY_TOKEN`，点「连接」
+2. 顶部会显示三行状态：网关版本、上游可达、music-dl 登录态
+3. 下面自动列出你的本地歌曲，点任意一首就能播放
+4. **拖一下进度条**，能正常跳转就说明 Range 透传没问题（这是播放器做 seek 的唯一依赖）
+
+页面里三项状态都是绿色，并且能听到声音，阶段二就验收完了。
+
+**也可以走命令行**（判断更细）：
+
 ```bash
 TOKEN=你填的 GATEWAY_TOKEN
 B=http://127.0.0.1:8090
@@ -258,6 +277,7 @@ curl -s -o /dev/null -D - -r 0-1023 "<上一步的 url>" | head -6
 | `GET /api/play/local/{id}` | 是 | 取播放地址，返回带签名的 `url` |
 | `GET /api/stream/{token}` | **否** | 音频流，令牌在 URL 里 |
 | `GET /api/cover?url=` | 是 | 封面代理 |
+| `GET /player` | 否 | 内置自检页，浏览器里填令牌即可听歌 |
 
 ### 为什么 `/api/stream` 不校验 Bearer
 

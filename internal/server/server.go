@@ -1,7 +1,8 @@
 // Package server 组装路由与中间件。
 //
 // 端点分两类：
-//   - 不需要令牌：GET /livez（容器探针）、GET /api/stream/{token}（URL 自带签名）
+//   - 不需要令牌：GET /livez（容器探针）、GET /api/stream/{token}（URL 自带签名）、
+//     GET /player（内置自检页，页面本身不含数据）
 //   - 需要 Bearer 令牌：其余全部，包括 /healthz、/api/version、/api/library/*
 //
 // 其余 /api/* 在后续阶段按功能清单逐个加。
@@ -70,6 +71,9 @@ func New(d Deps) http.Handler {
 	// D3 封面代理：要 Bearer。封面地址来自 /api/library 的返回，
 	// 只暴露给已认证客户端，避免被外部当免费图床。
 	mux.Handle("GET /api/cover", requireAuth(&coverHandler{client: d.Upstream}))
+
+	// 内置自检页：不鉴权（页面本身不含数据），令牌在页面里填。
+	mux.Handle("GET /player", playerHandler())
 
 	// 兜底：未匹配路径统一返回 JSON 404，客户端不必处理 HTML。
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
