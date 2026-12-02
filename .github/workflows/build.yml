@@ -21,9 +21,9 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           # 直接用 go.mod 里声明的最低版本，保证和"用户环境最低要求"一致
           go-version-file: go.mod
@@ -44,7 +44,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # NAS 可能是 x86 也可能是 ARM（群晖/绿联/极空间都有），两个架构一起出，
       # 拉取时 Docker 会自动选匹配的那份，用户不用关心。
