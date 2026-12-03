@@ -84,3 +84,75 @@ func TestEnqueueUnwrapsGatewayCover(t *testing.T) {
 		t.Fatalf("提交给上游的 cover = %q, want %q", got, raw)
 	}
 }
+
+// fakeHistoryClient 只实现 history 需要的 GetJSON，并记录透传的分页参数。
+type fakeHistoryClient struct {
+	query url.Values
+	body  string
+}
+
+func (f *fakeHistoryClient) GetJSON(_ context.Context, _ string, q url.Values, v any) error {
+	f.query = q
+	return json.Unmarshal([]byte(f.body), v)
+}
+
+func (f *fakeHistoryClient) PostJSON(_ context.Context, _ string, _ []byte, _ any) error {
+	return nil
+}
+
+func (f *fakeHistoryClient) DeleteJSON(_ context.Context, _ string, _ url.Values, _ any) error {
+	return nil
+}
+
+func TestDownloadHistoryNormalized(t *testing.T) {
+	client := &fakeHistoryClient{body: `{
+		"records":[
+			{"ID":7,"Name":"稻香","Artist":"周杰伦","Status":"completed","CreatedAt":"2026-12-03T12:00:00.123456789+08:00"},
+			{"ID":"8","Name":"晴天","Artist":"周杰伦","Status":"failed","CreatedAt":""}
+		],
+		"total":42,"page":2
+	}`}
+	h := &downloadsHandler{client: client}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/downloads/history?page=2&page_size=10", nil)
+	rec := httptest.NewRecorder()
+	h.history(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("状态码 = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	if client.query.Get("page") != "2" || client.query.Get("page_size") != "10" {
+		t.Errorf("分页参数未透传: %v", client.query)
+	}
+
+	var resp struct {
+		Tasks []struct {
+			ID         string `json:"id"`
+			Title      string `json:"title"`
+			Artist     string `json:"artist"`
+			Status     string `json:"status"`
+			FinishedAt string `json:"finishedAt"`
+		} `json:"tasks"`
+		Total int `json:"total"`
+		Page  int `json:"page"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Total != 42 || resp.Page != 2 {
+		t.Errorf("total/page = %d/%d", resp.Total, resp.Page)
+	}
+	if len(resp.Tasks) != 2 {
+		t.Fatalf("tasks = %d", len(resp.Tasks))
+	}
+	if resp.Tasks[0].ID != "7" || resp.Tasks[0].Title != "稻香" {
+		t.Errorf("首条 = %+v", resp.Tasks[0])
+	}
+	// 纳秒时间戳归一成秒级 RFC3339，且转成 UTC。
+	if want := "2026-12-03T04:00:00Z"; resp.Tasks[0].FinishedAt != want {
+		t.Errorf("finishedAt = %q, want %q", resp.Tasks[0].FinishedAt, want)
+	}
+	if resp.Tasks[1].FinishedAt != "" {
+		t.Errorf("空时间应原样返回空串，实际 %q", resp.Tasks[1].FinishedAt)
+	}
+}

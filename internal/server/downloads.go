@@ -73,10 +73,29 @@ func (h *downloadsHandler) enqueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 去重：同 source+id 只提交一次，避免重复入队。
+	// 去重与提交细节与 C7 自动入库共用，见 enqueueSongs。
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	added, skipped, requestID, err := h.enqueueSongs(ctx, body.Songs)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{
+		"accepted":  added,
+		"skipped":   skipped,
+		"requestId": requestID,
+	})
+}
+
+// enqueueSongs 是 C2（App 提交）与 C7（点播自动入库）共用的入队逻辑：
+// 同批去重、把网关封面代理地址还原成上游原始地址、提交上游队列。
+//
+// 返回 requestID 便于 App 与上游日志对齐；上游成功时 added/existing 来自上游统计。
+func (h *downloadsHandler) enqueueSongs(ctx context.Context, input []downloadSong) (added, skipped int, requestID string, err error) {
 	seen := map[string]bool{}
-	songs := make([]downloadSong, 0, len(body.Songs))
-	for _, s := range body.Songs {
+	songs := make([]downloadSong, 0, len(input))
+	for _, s := range input {
 		if s.ID == "" || s.Source == "" {
 			continue
 		}
@@ -91,14 +110,12 @@ func (h *downloadsHandler) enqueue(w http.ResponseWriter, r *http.Request) {
 		songs = append(songs, s)
 	}
 	if len(songs) == 0 {
-		httpx.WriteError(w, r, httpx.ErrInvalidRequest.Wrap(fmt.Errorf("没有有效歌曲")))
-		return
+		return 0, 0, "", httpx.ErrInvalidRequest.Wrap(fmt.Errorf("没有有效歌曲"))
 	}
 
-	requestID, err := newRequestID()
+	requestID, err = newRequestID()
 	if err != nil {
-		httpx.WriteError(w, r, httpx.ErrInternal.Wrap(err))
-		return
+		return 0, 0, "", httpx.ErrInternal.Wrap(err)
 	}
 	payload := map[string]any{
 		"request_id": requestID,
@@ -106,35 +123,27 @@ func (h *downloadsHandler) enqueue(w http.ResponseWriter, r *http.Request) {
 	}
 	buf, err := json.Marshal(payload)
 	if err != nil {
-		httpx.WriteError(w, r, httpx.ErrInternal.Wrap(err))
-		return
+		return 0, 0, "", httpx.ErrInternal.Wrap(err)
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	defer cancel()
 	var out struct {
 		Added    int `json:"added"`
 		Existing int `json:"existing"`
 	}
 	if err := h.client.PostJSON(ctx, "/music/api/downloads/queue", buf, &out); err != nil {
-		httpx.WriteError(w, r, err)
-		return
+		return 0, 0, requestID, err
 	}
-	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{
-		"accepted": out.Added,
-		"skipped":  out.Existing,
-		"requestId": requestID,
-	})
+	return out.Added, out.Existing, requestID, nil
 }
 
 // C3: POST /api/downloads/container  {kind, source, id}
 func (h *downloadsHandler) container(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Kind     string `json:"kind"`
-		ID       string `json:"id"`
-		Source   string `json:"source"`
-		Link     string `json:"link"`
-		Creator  string `json:"creator"`
+		Kind    string `json:"kind"`
+		ID      string `json:"id"`
+		Source  string `json:"source"`
+		Link    string `json:"link"`
+		Creator string `json:"creator"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err := dec.Decode(&body); err != nil {
@@ -256,6 +265,79 @@ func (h *downloadsHandler) list(w http.ResponseWriter, r *http.Request) {
 		"hasMore":    raw.TotalPages > raw.Page,
 		// 上游只给状态不给百分比，明确告诉 App 不要伪造进度条。
 		"progressMode": "status",
+	})
+}
+
+// C6: GET /api/downloads/history?page=&page_size=
+//
+// 上游 /music/api/downloads/records 存在且是稳定的 JSON（分页查询 SQLite 记录），
+// 网关只做字段归一化：上游字段名是 Go 结构体的默认导出名（ID/Name/CreatedAt），
+// App 端不应该依赖这种形状，所以统一成 tasks[].{id,title,artist,status,finishedAt}。
+func (h *downloadsHandler) history(w http.ResponseWriter, r *http.Request) {
+	page := 1
+	if v, err := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("page"))); err == nil && v > 0 {
+		page = v
+	}
+	size := 20
+	if v, err := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("page_size"))); err == nil {
+		size = v
+	}
+	if size < 1 {
+		size = 20
+	}
+	if size > 100 {
+		size = 100
+	}
+
+	q := url.Values{}
+	q.Set("page", strconv.Itoa(page))
+	q.Set("page_size", strconv.Itoa(size))
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+
+	var raw struct {
+		Records []struct {
+			ID        any    `json:"id"`
+			Name      string `json:"name"`
+			Artist    string `json:"artist"`
+			Status    string `json:"status"`
+			CreatedAt string `json:"createdAt"`
+		} `json:"records"`
+		Total int `json:"total"`
+		Page  int `json:"page"`
+	}
+	if err := h.client.GetJSON(ctx, "/music/api/downloads/records", q, &raw); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+
+	type task struct {
+		ID         string `json:"id"`
+		Title      string `json:"title"`
+		Artist     string `json:"artist"`
+		Status     string `json:"status"`
+		FinishedAt string `json:"finishedAt"`
+	}
+	tasks := make([]task, 0, len(raw.Records))
+	for _, rec := range raw.Records {
+		// 上游用 time.Time 的默认序列化（带纳秒的 RFC3339），
+		// 归一成秒级 RFC3339，App 的日期解析不用区分纳秒。
+		finished := rec.CreatedAt
+		if t, err := time.Parse(time.RFC3339Nano, rec.CreatedAt); err == nil {
+			finished = t.UTC().Format(time.RFC3339)
+		}
+		tasks = append(tasks, task{
+			ID:         toStringAny(rec.ID),
+			Title:      rec.Name,
+			Artist:     rec.Artist,
+			Status:     rec.Status,
+			FinishedAt: finished,
+		})
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"tasks": tasks,
+		"total": raw.Total,
+		"page":  firstPositive(raw.Page, page),
 	})
 }
 

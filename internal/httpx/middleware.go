@@ -172,21 +172,27 @@ func clientIP(r *http.Request) string {
 //
 // 用常量时间比较：token 是长期有效的静态凭证，普通 == 会因提前返回而泄漏前缀长度。
 func Bearer(token string) Middleware {
-	expected := []byte(token)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			auth := r.Header.Get("Authorization")
-			const prefix = "bearer "
-			if len(auth) <= len(prefix) || !strings.EqualFold(auth[:len(prefix)], prefix) {
-				WriteError(w, r, ErrUnauthorized)
-				return
-			}
-			got := []byte(strings.TrimSpace(auth[len(prefix):]))
-			if subtle.ConstantTimeCompare(got, expected) != 1 {
+			if !HasValidBearer(r, token) {
 				WriteError(w, r, ErrUnauthorized)
 				return
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// HasValidBearer 判断请求头是否带了正确的 Bearer 令牌。
+//
+// 抽出来给 /api/cover 用：该端点既接受 Bearer，也接受 URL 签名 tk，
+// 鉴权必须在 handler 内按顺序判断，不能直接套 Bearer 中间件。
+func HasValidBearer(r *http.Request, token string) bool {
+	auth := r.Header.Get("Authorization")
+	const prefix = "bearer "
+	if len(auth) <= len(prefix) || !strings.EqualFold(auth[:len(prefix)], prefix) {
+		return false
+	}
+	got := []byte(strings.TrimSpace(auth[len(prefix):]))
+	return subtle.ConstantTimeCompare(got, []byte(token)) == 1
 }

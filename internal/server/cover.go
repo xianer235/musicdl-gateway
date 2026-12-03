@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/xianer235/musicdl-gateway/internal/httpx"
+	"github.com/xianer235/musicdl-gateway/internal/sign"
 	"github.com/xianer235/musicdl-gateway/internal/upstream"
 )
 
@@ -27,19 +28,30 @@ const coverCacheSeconds = 604800
 // 一旦路由改成直接抓远程图片，内网地址检查就是最后一道闸。
 type coverHandler struct {
 	client *upstream.Client
+	token  string
+	signer *sign.CoverSigner
 }
 
 func (h *coverHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// 本地曲目封面：上游 /music/local_music/cover?id=... 会从内嵌标签或
-	// 同名图片文件取图。这条路径没有 url 参数，不走 SSRF 检查。
-	if id := strings.TrimSpace(r.URL.Query().Get("id")); id != "" {
-		q := url.Values{}
-		q.Set("id", id)
-		h.serve(r, w, "/music/local_music/cover", q)
+	// 鉴权必须在 handler 内做，不能套 Bearer 中间件：
+	// 播放页/锁屏的封面由 AVPlayer 之类系统组件加载，带不了 Authorization 头，
+	// 只能靠 URL 里的 tk 签名证明身份；App 直接调接口时仍用 Bearer。
+	if !h.authorized(r) {
+		httpx.WriteError(w, r, httpx.ErrUnauthorized)
 		return
 	}
 
-	raw := strings.TrimSpace(r.URL.Query().Get("url"))
+	q := r.URL.Query()
+	// 本地曲目封面：上游 /music/local_music/cover?id=... 会从内嵌标签或
+	// 同名图片文件取图。这条路径没有 url 参数，不走 SSRF 检查。
+	if id := strings.TrimSpace(q.Get("id")); id != "" {
+		values := url.Values{}
+		values.Set("id", id)
+		h.serve(r, w, "/music/local_music/cover", values)
+		return
+	}
+
+	raw := strings.TrimSpace(q.Get("url"))
 	if raw == "" {
 		httpx.WriteError(w, r, httpx.ErrInvalidRequest.Wrap(errMissingCoverURL))
 		return
@@ -60,15 +72,32 @@ func (h *coverHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	q := url.Values{}
-	q.Set("url", raw)
-	if n := r.URL.Query().Get("name"); n != "" {
-		q.Set("name", n)
+	values := url.Values{}
+	values.Set("url", raw)
+	if n := q.Get("name"); n != "" {
+		values.Set("name", n)
 	}
-	if a := r.URL.Query().Get("artist"); a != "" {
-		q.Set("artist", a)
+	if a := q.Get("artist"); a != "" {
+		values.Set("artist", a)
 	}
-	h.serve(r, w, "/music/cover_proxy", q)
+	h.serve(r, w, "/music/cover_proxy", values)
+}
+
+// authorized：有效 tk 放行，否则回落到 Bearer。
+//
+// tk 与被签名的值绑定，拿到一个封面的 tk 无法换 url 或换 id 复用。
+// 签名用 Query().Get 的原始值，和 App 端计算时的字符串保持一致。
+func (h *coverHandler) authorized(r *http.Request) bool {
+	q := r.URL.Query()
+	if tk := q.Get("tk"); tk != "" {
+		if rawURL := q.Get("url"); rawURL != "" && h.signer.VerifyValue(sign.CoverLabelURL, rawURL, tk) {
+			return true
+		}
+		if rawID := q.Get("id"); rawID != "" && h.signer.VerifyValue(sign.CoverLabelID, rawID, tk) {
+			return true
+		}
+	}
+	return httpx.HasValidBearer(r, h.token)
 }
 
 func (h *coverHandler) serve(r *http.Request, w http.ResponseWriter, path string, q url.Values) {

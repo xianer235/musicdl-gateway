@@ -30,6 +30,7 @@ type Deps struct {
 func New(d Deps) http.Handler {
 	requireAuth := httpx.Bearer(d.Config.Token)
 	signer := sign.NewSigner(d.Config.Token)
+	coverSigner := sign.NewCoverSigner(d.Config.Token)
 
 	mux := http.NewServeMux()
 
@@ -68,9 +69,11 @@ func New(d Deps) http.Handler {
 	// 播放器（iOS AVPlayer）不必设置请求头就能播。
 	mux.Handle("GET /api/stream/{token}", &streamHandler{client: d.Upstream, signer: signer})
 
-	// D3 封面代理：要 Bearer。封面地址来自 /api/library 的返回，
-	// 只暴露给已认证客户端，避免被外部当免费图床。
-	mux.Handle("GET /api/cover", requireAuth(&coverHandler{client: d.Upstream}))
+	// D3 封面代理：**不套 Bearer**，鉴权在 handler 内完成。
+	// 播放页与锁屏卡由系统播放器直接加载封面，带不了 Authorization 头；
+	// 因此除 Bearer 外还接受 URL 里的签名 tk（App 用同一规则计算）。
+	// 封面地址来自 /api/library 的返回，签名保证只有拿到令牌的客户端才能拼出。
+	mux.Handle("GET /api/cover", &coverHandler{client: d.Upstream, token: d.Config.Token, signer: coverSigner})
 
 	// A 探索接口（HTML → JSON），全部要 Bearer。
 	// 上游 /music/search 自身会并发多源并做部分成功，网关不重复造并发。
@@ -95,6 +98,7 @@ func New(d Deps) http.Handler {
 
 	// B1 取播放地址：所有平台（不只 local）的播放都走这里，
 	// App 因此不再需要 JS 音源脚本。换源候选与阈值由配置注入。
+	downloads := &downloadsHandler{client: d.Upstream}
 	failures := newFailureStore(24 * time.Hour)
 	play := &playHandler{
 		client:    d.Upstream,
@@ -104,6 +108,11 @@ func New(d Deps) http.Handler {
 		switchTo:  []string{"netease", "qq", "kugou", "kuwo", "migu"},
 		failures:  failures,
 	}
+	if d.Config.AutoSaveOnPlay {
+		// C7：点播成功后异步入队。挂在 play handler 上而不是做成全局中间件，
+		// 因为它只关心「真的拿到了播放地址」这一件事。
+		play.autoSave = newAutoSaver(downloads)
+	}
 	mux.Handle("GET /api/play/{source}/{id}", requireAuth(play))
 
 	// B3 歌词 / B4 失败上报。
@@ -111,10 +120,11 @@ func New(d Deps) http.Handler {
 	mux.Handle("POST /api/play-feedback", requireAuth(&feedbackHandler{store: failures}))
 
 	// C2/C3/C4/C5 存到 NAS 的入队、队列与操作。
-	downloads := &downloadsHandler{client: d.Upstream}
 	mux.Handle("POST /api/downloads", requireAuth(http.HandlerFunc(downloads.enqueue)))
 	mux.Handle("POST /api/downloads/container", requireAuth(http.HandlerFunc(downloads.container)))
 	mux.Handle("GET /api/downloads", requireAuth(http.HandlerFunc(downloads.list)))
+	// C6 下载历史：上游 /music/api/downloads/records，归一化后返回。
+	mux.Handle("GET /api/downloads/history", requireAuth(http.HandlerFunc(downloads.history)))
 	mux.Handle("POST /api/downloads/{id}/{action}", requireAuth(http.HandlerFunc(downloads.action)))
 	mux.Handle("DELETE /api/downloads/{id}", requireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.SetPathValue("action", "delete")
@@ -128,11 +138,13 @@ func New(d Deps) http.Handler {
 	mux.Handle("POST /api/library/refresh", requireAuth(&refreshHandler{client: d.Upstream}))
 	mux.Handle("GET /api/selfcheck", requireAuth(&selfcheckHandler{client: d.Upstream, explore: ex}))
 
-	// 顺序：requestId → 访问日志 → panic 兜底 → 路由。
-	// 日志在 Recover 外层，panic 也能留下一条 500 的访问记录。
+	// 顺序：requestId → 访问日志 → panic 兜底 → 限流 → 路由。
+	// 限流放在 Recover 内层：被拒的请求也走统一错误体；
+	// /api/cover、/api/stream、/livez、/player 由限流器内部豁免。
 	return httpx.Chain(mux,
 		httpx.RequestID,
 		httpx.AccessLog,
 		httpx.Recover,
+		httpx.RateLimit(d.Config.RateLimitPerMin),
 	)
 }

@@ -206,3 +206,42 @@ func mustParse(t *testing.T, raw string) *url.URL {
 	}
 	return u
 }
+
+// TestRateLimitWired 验证限流真的挂进了路由，且豁免路径原样放行。
+func TestRateLimitWired(t *testing.T) {
+	up := fakeUpstream(t)
+	cfg := &config.Config{
+		Token:           testToken,
+		BaseURL:         mustParse(t, up.URL),
+		UpstreamTimeout: 3 * time.Second,
+		RateLimitPerMin: 1,
+	}
+	h := New(Deps{Config: cfg, Upstream: upstream.NewClient(cfg), Version: "test", Started: time.Now()})
+
+	if rec := do(t, h, "/api/version", testToken); rec.Code != http.StatusOK {
+		t.Fatalf("首个请求 = %d", rec.Code)
+	}
+	rec := do(t, h, "/api/version", testToken)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("超限请求 = %d，期望 429（body=%s）", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Error.Code != httpx.CodeRateLimited {
+		t.Errorf("code = %q，期望 %q", body.Error.Code, httpx.CodeRateLimited)
+	}
+
+	// 封面必须豁免：无 tk 时应该是鉴权失败 401，而不是被限流成 429。
+	for i := 0; i < 3; i++ {
+		rec := do(t, h, "/api/cover?url=https%3A%2F%2Fimg.example.com%2Fa.jpg", "")
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("封面第 %d 次 = %d，期望 401（不应被限流）", i+1, rec.Code)
+		}
+	}
+}

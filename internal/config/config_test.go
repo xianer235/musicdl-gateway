@@ -37,18 +37,26 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.HasUpstreamCredentials() {
 		t.Error("未配置账号时 HasUpstreamCredentials 应为 false")
 	}
+	if cfg.RateLimitPerMin != 120 {
+		t.Errorf("默认限流 = %d，期望 120", cfg.RateLimitPerMin)
+	}
+	if cfg.AutoSaveOnPlay {
+		t.Error("默认不应自动入库")
+	}
 }
 
 func TestLoadOverrides(t *testing.T) {
 	cfg, err := LoadFrom(env(map[string]string{
-		"GATEWAY_TOKEN":            validToken(),
-		"MUSICDL_BASE_URL":         "http://192.168.1.9:9000/",
-		"MUSICDL_ADMIN_USERNAME":   "admin",
-		"MUSICDL_ADMIN_PASSWORD":   "p@ss word",
-		"GATEWAY_PORT":             "9001",
-		"MUSICDL_TIMEOUT":          "3s",
-		"MUSICDL_SWITCH_THRESHOLD": "0.6",
-		"GATEWAY_LOG_LEVEL":        "debug",
+		"GATEWAY_TOKEN":              validToken(),
+		"MUSICDL_BASE_URL":           "http://192.168.1.9:9000/",
+		"MUSICDL_ADMIN_USERNAME":     "admin",
+		"MUSICDL_ADMIN_PASSWORD":     "p@ss word",
+		"GATEWAY_PORT":               "9001",
+		"MUSICDL_TIMEOUT":            "3s",
+		"MUSICDL_SWITCH_THRESHOLD":   "0.6",
+		"GATEWAY_LOG_LEVEL":          "debug",
+		"GATEWAY_RATE_LIMIT_PER_MIN": "0",
+		"AUTO_SAVE_ON_PLAY":          "true",
 	}))
 	if err != nil {
 		t.Fatalf("不应报错: %v", err)
@@ -70,6 +78,12 @@ func TestLoadOverrides(t *testing.T) {
 	}
 	if cfg.SwitchThreshold != 0.6 {
 		t.Errorf("阈值 = %v", cfg.SwitchThreshold)
+	}
+	if cfg.RateLimitPerMin != 0 {
+		t.Errorf("限流 = %d，期望 0（关闭）", cfg.RateLimitPerMin)
+	}
+	if !cfg.AutoSaveOnPlay {
+		t.Error("AUTO_SAVE_ON_PLAY=true 未生效")
 	}
 }
 
@@ -136,6 +150,22 @@ func TestLoadErrors(t *testing.T) {
 				"GATEWAY_LOG_LEVEL": "verbose",
 			},
 			want: "GATEWAY_LOG_LEVEL",
+		},
+		{
+			name: "限流为负数",
+			kv: map[string]string{
+				"GATEWAY_TOKEN":              validToken(),
+				"GATEWAY_RATE_LIMIT_PER_MIN": "-1",
+			},
+			want: "GATEWAY_RATE_LIMIT_PER_MIN",
+		},
+		{
+			name: "自动入库开关非法",
+			kv: map[string]string{
+				"GATEWAY_TOKEN":     validToken(),
+				"AUTO_SAVE_ON_PLAY": "yes-please",
+			},
+			want: "AUTO_SAVE_ON_PLAY",
 		},
 	}
 

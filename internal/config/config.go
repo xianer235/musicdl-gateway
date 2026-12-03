@@ -32,6 +32,12 @@ type Config struct {
 	// 网关对外令牌。
 	Token string
 
+	// RateLimitPerMin 是「客户端 IP + 令牌」的每分钟请求上限，0 表示关闭。
+	RateLimitPerMin int
+
+	// AutoSaveOnPlay 开启后，点播成功会异步把曲目加入下载队列。
+	AutoSaveOnPlay bool
+
 	LogLevel        slog.Level
 	ShutdownTimeout time.Duration
 }
@@ -44,11 +50,12 @@ func (c *Config) HasUpstreamCredentials() bool {
 }
 
 const (
-	defaultBaseURL = "http://music-dl:8080"
-	defaultPort    = 8080
-	defaultTimeout = 10 * time.Second
-	defaultThresh  = 0.75
-	minTokenLength = 16
+	defaultBaseURL    = "http://music-dl:8080"
+	defaultPort       = 8080
+	defaultTimeout    = 10 * time.Second
+	defaultThresh     = 0.75
+	defaultRatePerMin = 120
+	minTokenLength    = 16
 )
 
 // Load 读取真实环境变量。
@@ -61,6 +68,7 @@ func LoadFrom(get func(string) string) (*Config, error) {
 	cfg := &Config{
 		UpstreamTimeout: defaultTimeout,
 		SwitchThreshold: defaultThresh,
+		RateLimitPerMin: defaultRatePerMin,
 		LogLevel:        slog.LevelInfo,
 		ShutdownTimeout: 10 * time.Second,
 	}
@@ -133,6 +141,24 @@ func LoadFrom(get func(string) string) (*Config, error) {
 		cfg.SwitchThreshold = f
 	}
 
+	// --- 可选：限流 ---
+	if raw := strings.TrimSpace(get("GATEWAY_RATE_LIMIT_PER_MIN")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			return nil, fmt.Errorf("GATEWAY_RATE_LIMIT_PER_MIN 必须是不小于 0 的整数（0 表示关闭，当前 %q）", raw)
+		}
+		cfg.RateLimitPerMin = n
+	}
+
+	// --- 可选：点播自动入库 ---
+	if raw := strings.TrimSpace(get("AUTO_SAVE_ON_PLAY")); raw != "" {
+		b, err := strconv.ParseBool(raw)
+		if err != nil {
+			return nil, fmt.Errorf("AUTO_SAVE_ON_PLAY 只能是 true/false（当前 %q）", raw)
+		}
+		cfg.AutoSaveOnPlay = b
+	}
+
 	// --- 可选：日志级别 ---
 	if raw := strings.TrimSpace(get("GATEWAY_LOG_LEVEL")); raw != "" {
 		lvl, err := parseLevel(raw)
@@ -168,6 +194,8 @@ func (c *Config) Redacted() []any {
 		"upstreamUser", mask(c.AdminUsername),
 		"tokenLen", len(c.Token),
 		"timeout", c.UpstreamTimeout.String(),
+		"ratePerMin", c.RateLimitPerMin,
+		"autoSaveOnPlay", c.AutoSaveOnPlay,
 	}
 }
 

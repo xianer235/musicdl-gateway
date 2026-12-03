@@ -26,8 +26,9 @@ type playHandler struct {
 	signer    *sign.Signer
 	streamTTL time.Duration
 	threshold float64
-	switchTo  []string // 换源候选平台，按优先级
+	switchTo  []string      // 换源候选平台，按优先级
 	failures  *failureStore // B4 短期黑名单，可为 nil
+	autoSave  *autoSaver    // C7 点播自动入库，可为 nil（默认关）
 }
 
 // jsonGetter 是 *upstream.Client 已有方法的子集，抽出来便于单测注入假上游。
@@ -75,13 +76,13 @@ type playParams struct {
 // ServeHTTP 是 GET /api/play/{source}/{id}
 func (h *playHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p := playParams{
-		Source:   r.PathValue("source"),
-		ID:       r.PathValue("id"),
-		Name:     r.URL.Query().Get("name"),
-		Artist:   r.URL.Query().Get("artist"),
-		Album:    r.URL.Query().Get("album"),
-		Cover:    r.URL.Query().Get("cover"),
-		Extra:    r.URL.Query().Get("extra"),
+		Source: r.PathValue("source"),
+		ID:     r.PathValue("id"),
+		Name:   r.URL.Query().Get("name"),
+		Artist: r.URL.Query().Get("artist"),
+		Album:  r.URL.Query().Get("album"),
+		Cover:  r.URL.Query().Get("cover"),
+		Extra:  r.URL.Query().Get("extra"),
 	}
 	if d := r.URL.Query().Get("duration"); d != "" {
 		p.Duration, _ = strconv.Atoi(d)
@@ -165,6 +166,11 @@ func (h *playHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"cover":  coverPath(current.Cover),
 		},
 	})
+
+	// 播放地址已经返回，自动入库放到后台：入队再慢、再失败都不影响这次播放。
+	if h.autoSave != nil {
+		h.autoSave.trigger(httpx.GetRequestID(r.Context()), current)
+	}
 }
 
 func (h *playHandler) inspect(ctx context.Context, p playParams) (inspectResult, error) {

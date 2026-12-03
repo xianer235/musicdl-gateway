@@ -26,11 +26,15 @@ v0.3.0 新增（探索 / 播放 / 存 NAS）：
 - **B3** `GET /api/lyric/{source}/{id}`：歌词（本地曲目自动读内嵌/sidecar）
 - **B4** `POST /api/play-feedback`：24 小时失败黑名单
 - **C2/C3/C4/C5**：`POST /api/downloads`（入队）、`POST /api/downloads/container`（整单）、`GET /api/downloads`（队列）、`POST /api/downloads/{id}/{action}`（取消/重试）
+- **C6** `GET /api/downloads/history`：下载历史（上游 `/music/api/downloads/records` 归一化）
+- **C7** `AUTO_SAVE_ON_PLAY=true`：点播成功后异步入队保存（同一首 10 分钟内只提交一次）
+- **F3** 按「IP + 令牌」限流（默认 120 次/分钟，`/api/cover`、`/api/stream` 豁免）
+- **D3** 封面地址支持 URL 签名 `tk`：系统播放器/锁屏卡无需 Authorization 头也能加载封面
 - **D2/D4** `GET /api/library/collections`、`POST /api/library/refresh`
 - **D3 补全**：`GET /api/cover?id=` 走上游 `/music/local_music/cover`，本地曲目能取到内嵌封面
 - **G2** `GET /api/selfcheck`：三个固定用例验证上游页面结构（搜索 ≥20 首、榜单 ≥7 分组、库非空）
 
-未做（P1/P2，按方案）：E 平台账号扫码登录、F3 限流、C6 下载记录、缓存分层。
+未做（P1/P2，按方案）：E 平台账号扫码登录、缓存分层。
 
 ## 环境变量
 
@@ -44,6 +48,8 @@ v0.3.0 新增（探索 / 播放 / 存 NAS）：
 | `MUSICDL_TIMEOUT` | 否 | `10s` | 单次上游请求超时（Go 时长格式） |
 | `MUSICDL_SWITCH_THRESHOLD` | 否 | `0.75` | B1 换源分数阈值，低于此分不换（《稻香》→ Demo 是 0.53） |
 | `GATEWAY_LOG_LEVEL` | 否 | `info` | `debug` / `info` / `warn` / `error` |
+| `GATEWAY_RATE_LIMIT_PER_MIN` | 否 | `120` | 每客户端（IP + 令牌）每分钟请求上限；`0` 关闭。`/api/cover`、`/api/stream` 不受限 |
+| `AUTO_SAVE_ON_PLAY` | 否 | `false` | 点播成功后异步入队保存到 NAS；同一首 10 分钟内只提交一次 |
 | `TZ` | 否 | `Asia/Shanghai` | 容器时区，只影响日志里的时间戳 |
 
 这些值**直接写在 compose 文件的 `environment:` 里**，不需要 `.env`。`docker-compose.yml` 里已经填好默认值，通常只改 `GATEWAY_TOKEN` 和 `MUSICDL_ADMIN_PASSWORD` 两行。
