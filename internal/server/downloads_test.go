@@ -72,7 +72,7 @@ func TestEnqueueUnwrapsGatewayCover(t *testing.T) {
 	}
 
 	var payload struct {
-		Songs []downloadSong `json:"songs"`
+		Songs []upstreamSong `json:"songs"`
 	}
 	if err := json.Unmarshal(client.posted, &payload); err != nil {
 		t.Fatalf("解析提交体失败: %v", err)
@@ -82,6 +82,42 @@ func TestEnqueueUnwrapsGatewayCover(t *testing.T) {
 	}
 	if got := payload.Songs[0].Cover; got != raw {
 		t.Fatalf("提交给上游的 cover = %q, want %q", got, raw)
+	}
+	// 上游只认 name。这条断言守住「下载文件名变成 Unknown - 歌手」那个回归。
+	if got := payload.Songs[0].Name; got != "歌名" {
+		t.Fatalf("提交给上游的 name = %q, want 歌名", got)
+	}
+	if strings.Contains(string(client.posted), `"title"`) {
+		t.Fatalf("提交体不该再带 title 字段: %s", client.posted)
+	}
+}
+
+// 02 文档的契约字段是 name，App 早期按 title 传过一阵。
+// 两种写法都要能入队，否则老版本 App 会静默丢歌名。
+func TestEnqueueAcceptsNameField(t *testing.T) {
+	body := `{"songs":[{
+		"id":"456","source":"qq","name":"七里香","artist":"周杰伦","album":"七里香",
+		"cover":"","extra":"{}"
+	}]}`
+
+	client := &fakeDownloadClient{}
+	h := &downloadsHandler{client: client}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/downloads", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	h.enqueue(rec, req)
+
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("状态码 = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		Songs []upstreamSong `json:"songs"`
+	}
+	if err := json.Unmarshal(client.posted, &payload); err != nil {
+		t.Fatalf("解析提交体失败: %v", err)
+	}
+	if len(payload.Songs) != 1 || payload.Songs[0].Name != "七里香" {
+		t.Fatalf("按 name 提交的曲目没有正确转发: %s", client.posted)
 	}
 }
 

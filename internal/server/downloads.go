@@ -35,11 +35,14 @@ type jsonPostClient interface {
 }
 
 // downloadSong 是 App 提交的单曲形状。
+//
+// 两个歌名字段都收：App 内部叫 title，02 文档的契约写的是 name。
+// 收下之后统一由 [name] 取值，提交上游时再转成上游要的形状（见 [upstreamSong]）。
 type downloadSong struct {
 	ID     string `json:"id"`
 	Source string `json:"source"`
 	Title  string `json:"title"`
-	Name   string `json:"name,omitempty"` // 兼容 App 传 name
+	Name   string `json:"name,omitempty"`
 	Artist string `json:"artist"`
 	Album  string `json:"album"`
 	Cover  string `json:"cover"`
@@ -52,6 +55,22 @@ func (s downloadSong) name() string {
 		return s.Title
 	}
 	return s.Name
+}
+
+// upstreamSong 是提交给上游 /music/api/downloads/queue 的单曲形状。
+//
+// 上游只认 name，没有 title。这里必须显式转换，不能把 downloadSong 原样
+// 序列化发出去：曾经就是这样，App 传 title、上游读 name 读不到，下载队列里的
+// 文件名全成了「Unknown - 歌手」，歌名丢失。
+type upstreamSong struct {
+	ID     string `json:"id"`
+	Source string `json:"source"`
+	Name   string `json:"name"`
+	Artist string `json:"artist"`
+	Album  string `json:"album"`
+	Cover  string `json:"cover"`
+	Extra  string `json:"extra"`
+	Embed  bool   `json:"embed,omitempty"`
 }
 
 // C2: POST /api/downloads  {songs:[...]}
@@ -94,7 +113,7 @@ func (h *downloadsHandler) enqueue(w http.ResponseWriter, r *http.Request) {
 // 返回 requestID 便于 App 与上游日志对齐；上游成功时 added/existing 来自上游统计。
 func (h *downloadsHandler) enqueueSongs(ctx context.Context, input []downloadSong) (added, skipped int, requestID string, err error) {
 	seen := map[string]bool{}
-	songs := make([]downloadSong, 0, len(input))
+	songs := make([]upstreamSong, 0, len(input))
 	for _, s := range input {
 		if s.ID == "" || s.Source == "" {
 			continue
@@ -104,10 +123,18 @@ func (h *downloadsHandler) enqueueSongs(ctx context.Context, input []downloadSon
 			continue
 		}
 		seen[key] = true
-		// 探索接口给出的 cover 是网关自己的代理地址，App 会原样回传。
-		// 上游不认识这个路径，必须换回原始图片地址再提交。
-		s.Cover = originalCoverURL(s.Cover)
-		songs = append(songs, s)
+		songs = append(songs, upstreamSong{
+			ID:     s.ID,
+			Source: s.Source,
+			// 探索接口给出的 cover 是网关自己的代理地址，App 会原样回传。
+			// 上游不认识这个路径，必须换回原始图片地址再提交。
+			Name:   s.name(),
+			Artist: s.Artist,
+			Album:  s.Album,
+			Cover:  originalCoverURL(s.Cover),
+			Extra:  s.Extra,
+			Embed:  s.Embed,
+		})
 	}
 	if len(songs) == 0 {
 		return 0, 0, "", httpx.ErrInvalidRequest.Wrap(fmt.Errorf("没有有效歌曲"))
