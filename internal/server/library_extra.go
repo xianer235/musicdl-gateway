@@ -165,7 +165,7 @@ func (h *selfcheckHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil || len(songs) < 20 {
 			results = append(results, checkResult{
 				Name: "搜索", Pass: false,
-				Detail: fmt.Sprintf("解析到 %d 首（期望 ≥20）", len(songs)),
+				Detail:  fmt.Sprintf("解析到 %d 首（期望 ≥20）", len(songs)),
 				Failure: "structure",
 			})
 			return
@@ -190,7 +190,7 @@ func (h *selfcheckHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil || len(groups) < 7 {
 			results = append(results, checkResult{
 				Name: "榜单", Pass: false,
-				Detail: fmt.Sprintf("解析到 %d 个平台分组（期望 ≥7）", len(groups)),
+				Detail:  fmt.Sprintf("解析到 %d 个平台分组（期望 ≥7）", len(groups)),
 				Failure: "structure",
 			})
 			return

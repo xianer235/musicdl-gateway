@@ -21,8 +21,8 @@ const maxHTMLBody = 8 << 20
 // exploreHandler 承载 A1/A2/A3/A7 四个探索接口。
 // 它们都走上游的 HTML 页面，解析逻辑集中在 internal/parse。
 type exploreHandler struct {
-	client     htmlClient
-	coverBase  string // 封面代理路径前缀，暂时固定 /api/cover?url=
+	client    htmlClient
+	coverBase string // 封面代理路径前缀，暂时固定 /api/cover?url=
 }
 
 // htmlClient 只依赖上游 Get，便于单测注入假实现。

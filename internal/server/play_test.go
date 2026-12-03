@@ -81,7 +81,7 @@ func TestPlayValidNoSwitch(t *testing.T) {
 
 func TestPlaySwitchLowScoreRejected(t *testing.T) {
 	f := &fakeJSONGetter{responses: map[string]any{
-		"/music/inspect":      map[string]any{"valid": false, "reason": "not_found"},
+		"/music/inspect":       map[string]any{"valid": false, "reason": "not_found"},
 		"/music/switch_source": map[string]any{"id": "demo", "source": "qq", "score": 0.53},
 	}}
 	h := newTestPlayHandler(f)
@@ -135,9 +135,9 @@ func TestPlaySwitchHighScoreAccepted(t *testing.T) {
 
 // sequenceGetter 让 inspect 每次返回不同结果，用于验证换源后二次预检。
 type sequenceGetter struct {
-	inner         *fakeJSONGetter
+	inner          *fakeJSONGetter
 	inspectResults []any
-	idx           int
+	idx            int
 }
 
 func (s *sequenceGetter) GetJSON(ctx context.Context, p string, q url.Values, v any) error {

@@ -22,17 +22,17 @@ type Collection struct {
 
 // ToplistGroup 是榜单列表的一个平台分组（A2）。
 type ToplistGroup struct {
-	Source string          `json:"source"`
-	Name   string          `json:"name"`
-	Items  []ToplistItem   `json:"items"`
+	Source string        `json:"source"`
+	Name   string        `json:"name"`
+	Items  []ToplistItem `json:"items"`
 }
 
 // ToplistItem 是单个榜单。
 type ToplistItem struct {
-	ID             string `json:"id"`
-	Source         string `json:"source"`
-	Name           string `json:"name"`
-	Cover          string `json:"cover,omitempty"`
+	ID              string `json:"id"`
+	Source          string `json:"source"`
+	Name            string `json:"name"`
+	Cover           string `json:"cover,omitempty"`
 	UpdateFrequency string `json:"updateFrequency,omitempty"`
 }
 
