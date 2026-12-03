@@ -4,9 +4,9 @@ App 与 music-dl 之间的聚合网关。App 只跟它说话，由它维护上�
 
 方案文档在 `../musicdl-app/`（`03-技术方案.md` 是总方案，`02-网关功能清单.md` 是接口细节）。
 
-## 当前进度：阶段二（本地库与播放）
+## 当前进度：v0.3.0（全链路适配 music-dl）
 
-已完成（阶段一）：
+阶段一、二已完成：
 
 - 配置全部走环境变量，启动时校验，错误信息可直接照着改
 - JSON lines 结构化日志（含 requestId、路径、状态码、耗时、来源 IP；不记 token 与 Cookie）
@@ -14,15 +14,23 @@ App 与 music-dl 之间的聚合网关。App 只跟它说话，由它维护上�
 - `GET /livez`、`GET /healthz`、`GET /api/version`
 - **C1**：启动即登录 music-dl，持有 Cookie；上游返回未登录信号时自动重登一次再重试；重登失败进入冷却并让 healthz 变红
 - GitHub Actions 推 tag 自动构建多架构镜像 → `ghcr.io/xianer235/musicdl-gateway`
-
-已完成（阶段二）：
-
 - **D1** `GET /api/library/tracks`：整库缓存在内存（5 分钟），支持 `offset/limit/q/sort`
-- **B1** `GET /api/play/local/{id}`：本地曲目直接签播放地址，不走上游 `/inspect` 预检
 - **B2** `GET /api/stream/{token}`：音频流透传，**完整支持 Range**（206 + Content-Range）
-- **D3** `GET /api/cover?url=`：封面代理，拒绝内网地址
 
-未做（按方案顺序）：搜索、榜单、歌单（这三个上游只给 HTML 网页，要写解析器）、下载入队。
+v0.3.0 新增（探索 / 播放 / 存 NAS）：
+
+- **A1** `GET /api/search?q=&type=song|playlist|album&sources=`：上游 HTML → JSON，多源由上游并发、部分成功
+- **A2/A3** `GET /api/toplists`、`GET /api/toplists/{source}/{id}`：榜单列表与详情
+- **A4/A5/A6/A7/A8**：推荐、我的歌单、分类、歌单详情、专辑详情
+- **B1** `GET /api/play/{source}/{id}`：inspect 预检 + 并发换源（score ≥ 0.75）+ 签发网关流地址。**所有平台都走它，App 不再需要 JS 音源**
+- **B3** `GET /api/lyric/{source}/{id}`：歌词（本地曲目自动读内嵌/sidecar）
+- **B4** `POST /api/play-feedback`：24 小时失败黑名单
+- **C2/C3/C4/C5**：`POST /api/downloads`（入队）、`POST /api/downloads/container`（整单）、`GET /api/downloads`（队列）、`POST /api/downloads/{id}/{action}`（取消/重试）
+- **D2/D4** `GET /api/library/collections`、`POST /api/library/refresh`
+- **D3 补全**：`GET /api/cover?id=` 走上游 `/music/local_music/cover`，本地曲目能取到内嵌封面
+- **G2** `GET /api/selfcheck`：三个固定用例验证上游页面结构（搜索 ≥20 首、榜单 ≥7 分组、库非空）
+
+未做（P1/P2，按方案）：E 平台账号扫码登录、F3 限流、C6 下载记录、缓存分层。
 
 ## 环境变量
 
@@ -34,7 +42,7 @@ App 与 music-dl 之间的聚合网关。App 只跟它说话，由它维护上�
 | `MUSICDL_BASE_URL` | 否 | `http://music-dl:8080` | 上游地址，同 compose 服务名即可 |
 | `GATEWAY_PORT` | 否 | `8080` | 容器内监听端口 |
 | `MUSICDL_TIMEOUT` | 否 | `10s` | 单次上游请求超时（Go 时长格式） |
-| `MUSICDL_SWITCH_THRESHOLD` | 否 | `0.75` | 换源分数阈值，阶段一读出但未使用 |
+| `MUSICDL_SWITCH_THRESHOLD` | 否 | `0.75` | B1 换源分数阈值，低于此分不换（《稻香》→ Demo 是 0.53） |
 | `GATEWAY_LOG_LEVEL` | 否 | `info` | `debug` / `info` / `warn` / `error` |
 | `TZ` | 否 | `Asia/Shanghai` | 容器时区，只影响日志里的时间戳 |
 
@@ -274,9 +282,27 @@ curl -s -o /dev/null -D - -r 0-1023 "<上一步的 url>" | head -6
 | `GET /healthz` | 是 | 网关版本、上游可达性、登录态 |
 | `GET /api/version` | 是 | 网关版本 |
 | `GET /api/library/tracks` | 是 | 本地库列表，`offset`/`limit`/`q`/`sort` |
-| `GET /api/play/local/{id}` | 是 | 取播放地址，返回带签名的 `url` |
+| `GET /api/library/collections` | 是 | 本地歌单列表（只读） |
+| `GET /api/library/collections/{id}/songs` | 是 | 歌单内曲目 |
+| `POST /api/library/refresh` | 是 | 触发上游重新扫描本地库 |
+| `GET /api/play/{source}/{id}` | 是 | **取播放地址**，所有平台通用，返回带签名的 `url` |
+| `GET /api/lyric/{source}/{id}` | 是 | 歌词，无歌词返回 `{"lrc":null}` |
+| `POST /api/play-feedback` | 是 | 上报播放失败，24h 内不再重试该曲 |
 | `GET /api/stream/{token}` | **否** | 音频流，令牌在 URL 里 |
-| `GET /api/cover?url=` | 是 | 封面代理 |
+| `GET /api/cover?url=` | 是 | 在线封面代理，拒绝内网地址 |
+| `GET /api/cover?id=` | 是 | 本地曲目封面（内嵌标签 / 同名图片） |
+| `GET /api/search?q=&type=&sources=` | 是 | 搜索，`type=song\|playlist\|album` |
+| `GET /api/toplists` | 是 | 榜单列表，按平台分组 |
+| `GET /api/toplists/{source}/{id}` | 是 | 榜单曲目，支持分页 |
+| `GET /api/playlists/{source}/{id}` | 是 | 歌单详情，支持分页 |
+| `GET /api/albums/{source}/{id}` | 是 | 专辑详情 |
+| `GET /api/recommend` / `GET /api/user-playlists` | 是 | 推荐歌单 / 平台我的歌单 |
+| `GET /api/playlist-categories` / `GET /api/category-playlists` | 是 | 歌单分类与分类下歌单 |
+| `POST /api/downloads` | 是 | 存到 NAS：单曲/批量入队 |
+| `POST /api/downloads/container` | 是 | 整单入队 |
+| `GET /api/downloads?status=&page=` | 是 | 下载队列，`progressMode=status` 不伪造百分比 |
+| `POST /api/downloads/{id}/{retry\|cancel}` / `DELETE /api/downloads/{id}` | 是 | 队列操作 |
+| `GET /api/selfcheck` | 是 | 解析自检，验证上游页面结构没变 |
 | `GET /player` | 否 | 内置自检页，浏览器里填令牌即可听歌 |
 
 ### 为什么 `/api/stream` 不校验 Bearer

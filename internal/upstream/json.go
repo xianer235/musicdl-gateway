@@ -31,6 +31,45 @@ func (c *Client) GetJSON(ctx context.Context, p string, q url.Values, v any) err
 	return decodeBody(resp, v)
 }
 
+// PostJSON 发起 POST（JSON body）并把上游 JSON 解到 v。
+//
+// music-dl 的写接口要求 X-Requested-With: XMLHttpRequest，
+// 且如果带 Origin 头则 host 必须与上游一致。网关是反向代理，
+// 绝不能把浏览器的 Origin 透传过去，所以这里只设置 X-Requested-With，
+// 上游检查 Sec-Fetch-Site 为空即放行（见 music-dl write_guard.go）。
+func (c *Client) PostJSON(ctx context.Context, p string, body []byte, v any) error {
+	header := http.Header{}
+	header.Set("X-Requested-With", "XMLHttpRequest")
+	resp, err := c.Do(ctx, Request{
+		Method: http.MethodPost,
+		Path:   p,
+		Body:   body,
+		Header: header,
+	})
+	if err != nil {
+		return err
+	}
+	defer discard(resp)
+	return decodeBody(resp, v)
+}
+
+// Delete 发起 DELETE 并把上游 JSON 解到 v（队列删除等写操作）。
+func (c *Client) DeleteJSON(ctx context.Context, p string, q url.Values, v any) error {
+	header := http.Header{}
+	header.Set("X-Requested-With", "XMLHttpRequest")
+	resp, err := c.Do(ctx, Request{
+		Method: http.MethodDelete,
+		Path:   p,
+		Query:  q,
+		Header: header,
+	})
+	if err != nil {
+		return err
+	}
+	defer discard(resp)
+	return decodeBody(resp, v)
+}
+
 // decodeBody 读并解析上游响应体。
 func decodeBody(resp *http.Response, v any) error {
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONBody+1))

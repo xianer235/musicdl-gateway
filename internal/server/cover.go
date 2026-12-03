@@ -30,6 +30,15 @@ type coverHandler struct {
 }
 
 func (h *coverHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// 本地曲目封面：上游 /music/local_music/cover?id=... 会从内嵌标签或
+	// 同名图片文件取图。这条路径没有 url 参数，不走 SSRF 检查。
+	if id := strings.TrimSpace(r.URL.Query().Get("id")); id != "" {
+		q := url.Values{}
+		q.Set("id", id)
+		h.serve(r, w, "/music/local_music/cover", q)
+		return
+	}
+
 	raw := strings.TrimSpace(r.URL.Query().Get("url"))
 	if raw == "" {
 		httpx.WriteError(w, r, httpx.ErrInvalidRequest.Wrap(errMissingCoverURL))
@@ -59,8 +68,11 @@ func (h *coverHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if a := r.URL.Query().Get("artist"); a != "" {
 		q.Set("artist", a)
 	}
+	h.serve(r, w, "/music/cover_proxy", q)
+}
 
-	resp, err := h.client.Get(r.Context(), "/music/cover_proxy", q)
+func (h *coverHandler) serve(r *http.Request, w http.ResponseWriter, path string, q url.Values) {
+	resp, err := h.client.Get(r.Context(), path, q)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
