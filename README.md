@@ -2,9 +2,19 @@
 
 App 与 music-dl 之间的聚合网关。App 只跟它说话，由它维护上游管理员登录态、把上游 HTML 解析成统一 JSON、代理音频流。
 
-方案文档在 `../musicdl-app/`（`03-技术方案.md` 是总方案，`02-网关功能清单.md` 是接口细节）。
+## 相关文档
 
-## 当前进度：v0.3.0（全链路适配 music-dl）
+| 文档 | 位置 |
+| --- | --- |
+| 总方案（App + 网关整体架构） | `~/Documents/code/CyShineMusic-iOS/docs/03-技术方案.md` |
+| 网关接口清单与约定 | `~/Documents/code/CyShineMusic-iOS/docs/02-网关功能清单.md` |
+| 当前实现进度 | `~/Documents/code/CyShineMusic-iOS/docs/04-开发进度.md` |
+
+> 接口的实际行为**以本仓代码为权威**，上面文档是契约摘要。改接口时两边一起改。
+
+## 当前进度
+
+版本号以 git tag 为准（`git tag --sort=-creatordate | head -1`）。
 
 阶段一、二已完成：
 
@@ -17,7 +27,7 @@ App 与 music-dl 之间的聚合网关。App 只跟它说话，由它维护上�
 - **D1** `GET /api/library/tracks`：整库缓存在内存（5 分钟），支持 `offset/limit/q/sort`
 - **B2** `GET /api/stream/{token}`：音频流透传，**完整支持 Range**（206 + Content-Range）
 
-v0.3.0 新增（探索 / 播放 / 存 NAS）：
+已实现能力（探索 / 播放 / 存 NAS）：
 
 - **A1** `GET /api/search?q=&type=song|playlist|album&sources=`：上游 HTML → JSON，多源由上游并发、部分成功
 - **A2/A3** `GET /api/toplists`、`GET /api/toplists/{source}/{id}`：榜单列表与详情
