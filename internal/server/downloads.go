@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/xianer235/musicdl-gateway/internal/httpx"
@@ -84,6 +85,9 @@ func (h *downloadsHandler) enqueue(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		seen[key] = true
+		// 探索接口给出的 cover 是网关自己的代理地址，App 会原样回传。
+		// 上游不认识这个路径，必须换回原始图片地址再提交。
+		s.Cover = originalCoverURL(s.Cover)
 		songs = append(songs, s)
 	}
 	if len(songs) == 0 {
@@ -302,4 +306,29 @@ func toStringAny(v any) string {
 	default:
 		return ""
 	}
+}
+
+// originalCoverURL 把网关自己的封面代理地址还原成上游原始图片地址。
+//
+// 探索/搜索接口返回的 cover 形如 `/api/cover?url=<escape 后的原图地址>`
+// （线上也见过带域名的绝对形式）。App 把 cover 原样回传给存歌接口，
+// 上游拿到这个路径既拉不到图也存不进标签，表现为"存进 NAS 的歌没有封面"。
+//
+// 只认 /api/cover 这一条路径：其他值（包括上游本来就该收到的裸地址）
+// 一律原样返回，不做猜改。
+func originalCoverURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Path != "/api/cover" {
+		return raw
+	}
+	original := strings.TrimSpace(u.Query().Get("url"))
+	if original == "" {
+		// 本地曲目封面走 `?id=`，没有外部地址可还原，交给上游自己处理。
+		return raw
+	}
+	return original
 }
