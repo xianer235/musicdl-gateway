@@ -100,13 +100,20 @@ func New(d Deps) http.Handler {
 	// App 因此不再需要 JS 音源脚本。换源候选与阈值由配置注入。
 	downloads := &downloadsHandler{client: d.Upstream}
 	failures := newFailureStore(24 * time.Hour)
-	play := &playHandler{
+	// 播放与批量探测共用同一个 resolver：探测结论必须等于播放结果，
+	// 否则列表标着能播、点下去却失败，比不标更糟。
+	res := &resolver{
 		client:    d.Upstream,
-		signer:    signer,
-		streamTTL: streamTTL,
 		threshold: d.Config.SwitchThreshold,
 		switchTo:  []string{"netease", "qq", "kugou", "kuwo", "migu"},
+	}
+	probes := newProbeCache(probeOKTTL, probeDeadTTL)
+	play := &playHandler{
+		resolver:  res,
+		signer:    signer,
+		streamTTL: streamTTL,
 		failures:  failures,
+		probes:    probes,
 	}
 	if d.Config.AutoSaveOnPlay {
 		// C7：点播成功后异步入队。挂在 play handler 上而不是做成全局中间件，
@@ -118,6 +125,10 @@ func New(d Deps) http.Handler {
 	// B3 歌词 / B4 失败上报。
 	mux.Handle("GET /api/lyric/{source}/{id}", requireAuth(&lyricHandler{client: d.Upstream}))
 	mux.Handle("POST /api/play-feedback", requireAuth(&feedbackHandler{store: failures}))
+
+	// B2 批量可播性探测：给列表页预先标记「无可播放源」，播放时直接跳过。
+	// 结论同时写进 probes 缓存，/api/play 命中就能免掉一次 1~4 秒预检。
+	mux.Handle("POST /api/tracks/probe", requireAuth(&probeHandler{resolver: res, cache: probes}))
 
 	// C2/C3/C4/C5 存到 NAS 的入队、队列与操作。
 	mux.Handle("POST /api/downloads", requireAuth(http.HandlerFunc(downloads.enqueue)))

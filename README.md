@@ -33,6 +33,7 @@ App 与 music-dl 之间的聚合网关。App 只跟它说话，由它维护上�
 - **A2/A3** `GET /api/toplists`、`GET /api/toplists/{source}/{id}`：榜单列表与详情
 - **A4/A5/A6/A7/A8**：推荐、我的歌单、分类、歌单详情、专辑详情
 - **B1** `GET /api/play/{source}/{id}`：inspect 预检 + 并发换源（score ≥ 0.75）+ 签发网关流地址。**所有平台都走它，App 不再需要 JS 音源**
+- **B6** `POST /api/tracks/probe`：批量问「这些歌能不能播」。单批 50 首、并发 4、整批 25 秒预算；每首走与 B1 相同的解析链路，所以结论等于播放结果。返回三态 `ok/dead/unknown`（`unknown` 是限流弱网，不下结论）。结论缓存 12 小时（能播）/ 6 小时（不能播），B1 命中缓存直接签发地址，省掉一次预检
 - **B3** `GET /api/lyric/{source}/{id}`：歌词（本地曲目自动读内嵌/sidecar）
 - **B4** `POST /api/play-feedback`：24 小时失败黑名单
 - **C2/C3/C4/C5**：`POST /api/downloads`（入队）、`POST /api/downloads/container`（整单）、`GET /api/downloads`（队列）、`POST /api/downloads/{id}/{action}`（取消/重试）

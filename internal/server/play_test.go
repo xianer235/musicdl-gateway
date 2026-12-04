@@ -31,11 +31,13 @@ func (f *fakeJSONGetter) GetJSON(_ context.Context, p string, _ url.Values, v an
 
 func newTestPlayHandler(f jsonGetter) *playHandler {
 	return &playHandler{
-		client:    f,
+		resolver: &resolver{
+			client:    f,
+			threshold: 0.75,
+			switchTo:  []string{"qq", "kugou"},
+		},
 		signer:    sign.NewSigner("test-token-at-least-16-chars"),
 		streamTTL: 10 * time.Minute,
-		threshold: 0.75,
-		switchTo:  []string{"qq", "kugou"},
 	}
 }
 

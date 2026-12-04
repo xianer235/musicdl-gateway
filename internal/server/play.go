@@ -2,14 +2,10 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
-	"sync"
 	"time"
 
 	"github.com/xianer235/musicdl-gateway/internal/httpx"
@@ -22,13 +18,12 @@ import (
 // source/id/extra 原样交给网关，网关负责预检、换源并返回自己的流地址。
 // 上游地址永远不出网关（F4）。
 type playHandler struct {
-	client    jsonGetter
+	resolver  *resolver
 	signer    *sign.Signer
 	streamTTL time.Duration
-	threshold float64
-	switchTo  []string      // 换源候选平台，按优先级
 	failures  *failureStore // B4 短期黑名单，可为 nil
 	autoSave  *autoSaver    // C7 点播自动入库，可为 nil（默认关）
+	probes    *probeCache   // 批量探测结论，可为 nil
 }
 
 // jsonGetter 是 *upstream.Client 已有方法的子集，抽出来便于单测注入假上游。
@@ -94,54 +89,63 @@ func (h *playHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// B4 黑名单：24 小时内失败过的曲目直接拒绝，省掉上游 1~4 秒的无效等待。
 	if h.failures != nil && h.failures.blocked(p.Source, p.ID) {
-		httpx.WriteError(w, r, httpx.ErrUpstreamUnplayable.Wrap(fmt.Errorf("曲目在短期失败名单中")))
+		httpx.WriteError(w, r, httpx.ErrUpstreamUnplayable.Wrap(errors.New("曲目在短期失败名单中")))
 		return
+	}
+
+	// 列表页刚探测过的曲目直接用结论：能播的立刻给地址，没源的立刻拒绝。
+	// 这是「列表预先标记」真正省时间的地方——用户点下去不用再等一次预检。
+	if h.probes != nil {
+		if entry, ok := h.probes.get(p.Source, p.ID); ok {
+			if entry.State == probeDead {
+				httpx.WriteError(w, r, httpx.ErrUpstreamUnplayable.Wrap(errors.New("探测确认无可播放音源")))
+				return
+			}
+			if entry.State == probeOK && entry.Playable != nil {
+				// 缓存里的参数可能来自换源（另一个平台的 id），必须整份用它。
+				h.respond(w, r, *entry.Playable, entry.Inspect, entry.SwitchedFrom)
+				return
+			}
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 
-	current := p
-	inspect, err := h.inspect(ctx, current)
+	res, err := h.resolver.resolve(ctx, p)
 	if err != nil {
+		// 只有「确定没音源」才拉黑。上游超时、断网属于临时故障，
+		// 记进 24 小时黑名单会让用户当天再也播不了这首歌。
+		if h.failures != nil && isUnplayable(err) {
+			h.failures.add(p.Source, p.ID)
+		}
 		httpx.WriteError(w, r, err)
 		return
 	}
 
-	switchedFrom := ""
-	if !inspect.Valid {
-		// 预检失败：并发问候选源，取 score 达标的最高分。
-		best, sourceName, switchErr := h.bestSwitch(ctx, current)
-		if switchErr != nil {
-			if h.failures != nil {
-				h.failures.add(p.Source, p.ID)
-			}
-			httpx.WriteError(w, r, switchErr)
-			return
-		}
-		current = best
-		switchedFrom = p.Source
-		_ = sourceName
-		// 换源后重新预检一次，确保新地址真的可播。
-		inspect, err = h.inspect(ctx, current)
-		if err != nil || !inspect.Valid {
-			if h.failures != nil {
-				h.failures.add(p.Source, p.ID)
-			}
-			httpx.WriteError(w, r, httpx.ErrUpstreamUnplayable.Wrap(fmt.Errorf("换源后预检仍失败")))
-			return
-		}
-	}
+	h.respond(w, r, res.params, res.inspect, res.switchedFrom)
+}
 
+// respond 生成签名后的流地址并写响应。
+//
+// 拆出来是为了让「探过缓存」和「现场解析」两条路径返回完全一样的结构，
+// App 不需要知道这个地址是刚解析的还是从缓存里拿的。
+func (h *playHandler) respond(
+	w http.ResponseWriter,
+	r *http.Request,
+	p playParams,
+	ins inspectResult,
+	switchedFrom string,
+) {
 	expires := time.Now().Add(h.streamTTL)
 	token, err := h.signer.Sign(streamClaims{
-		Source: current.Source,
-		ID:     current.ID,
-		Name:   current.Name,
-		Artist: current.Artist,
-		Album:  current.Album,
-		Cover:  current.Cover,
-		Extra:  current.Extra,
+		Source: p.Source,
+		ID:     p.ID,
+		Name:   p.Name,
+		Artist: p.Artist,
+		Album:  p.Album,
+		Cover:  p.Cover,
+		Extra:  p.Extra,
 		Exp:    expires.Unix(),
 	})
 	if err != nil {
@@ -154,106 +158,21 @@ func (h *playHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"url":          absoluteURL(r, streamPath),
 		"path":         streamPath,
 		"expiresAt":    expires.UTC().Format(time.RFC3339),
-		"bitrate":      inspect.Bitrate,
-		"previewOnly":  inspect.PreviewOnly,
+		"bitrate":      ins.Bitrate,
+		"previewOnly":  ins.PreviewOnly,
 		"switchedFrom": switchedFrom,
 		"song": map[string]any{
-			"id":     current.ID,
-			"source": current.Source,
-			"title":  current.Name,
-			"artist": current.Artist,
-			"album":  current.Album,
-			"cover":  coverPath(current.Cover),
+			"id":     p.ID,
+			"source": p.Source,
+			"title":  p.Name,
+			"artist": p.Artist,
+			"album":  p.Album,
+			"cover":  coverPath(p.Cover),
 		},
 	})
 
 	// 播放地址已经返回，自动入库放到后台：入队再慢、再失败都不影响这次播放。
 	if h.autoSave != nil {
-		h.autoSave.trigger(httpx.GetRequestID(r.Context()), current)
+		h.autoSave.trigger(httpx.GetRequestID(r.Context()), p)
 	}
-}
-
-func (h *playHandler) inspect(ctx context.Context, p playParams) (inspectResult, error) {
-	q := url.Values{}
-	q.Set("id", p.ID)
-	q.Set("source", p.Source)
-	q.Set("name", p.Name)
-	q.Set("artist", p.Artist)
-	q.Set("duration", strconv.Itoa(p.Duration))
-	q.Set("extra", p.Extra)
-
-	var out inspectResult
-	err := h.client.GetJSON(ctx, "/music/inspect", q, &out)
-	if err != nil {
-		return out, err
-	}
-	return out, nil
-}
-
-// bestSwitch 并发询问候选平台，返回 score 达标的最高分。
-func (h *playHandler) bestSwitch(ctx context.Context, p playParams) (playParams, string, error) {
-	type candidate struct {
-		params playParams
-		score  float64
-		name   string
-	}
-	ch := make(chan candidate, len(h.switchTo))
-	var wg sync.WaitGroup
-
-	for _, target := range h.switchTo {
-		if strings.EqualFold(target, p.Source) {
-			continue
-		}
-		wg.Add(1)
-		go func(target string) {
-			defer wg.Done()
-			q := url.Values{}
-			q.Set("name", p.Name)
-			q.Set("artist", p.Artist)
-			q.Set("source", p.Source)
-			q.Set("target", target)
-			q.Set("duration", strconv.Itoa(p.Duration))
-			var out switchResult
-			if err := h.client.GetJSON(ctx, "/music/switch_source", q, &out); err != nil {
-				return
-			}
-			if out.Score < h.threshold || out.ID == "" {
-				return
-			}
-			extraJSON := ""
-			if len(out.Extra) > 0 {
-				if b, err := json.Marshal(out.Extra); err == nil {
-					extraJSON = string(b)
-				}
-			}
-			ch <- candidate{
-				params: playParams{
-					Source:   out.Source,
-					ID:       out.ID,
-					Name:     out.Name,
-					Artist:   out.Artist,
-					Album:    out.Album,
-					Duration: out.Duration,
-					Cover:    out.Cover,
-					Extra:    extraJSON,
-				},
-				score: out.Score,
-				name:  target,
-			}
-		}(target)
-	}
-	go func() { wg.Wait(); close(ch) }()
-
-	var best candidate
-	found := false
-	for c := range ch {
-		if !found || c.score > best.score {
-			best = c
-			found = true
-		}
-	}
-	if !found {
-		return p, "", httpx.ErrUpstreamUnplayable.Wrap(fmt.Errorf("候选源均未达到分数阈值 %.2f", h.threshold))
-	}
-	return best.params, best.name, nil
 }
