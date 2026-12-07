@@ -104,6 +104,10 @@ func statusError(code int, body []byte) error {
 		return httpx.ErrUpstreamAuthFailed.Wrap(fmt.Errorf("上游返回 %d", code))
 	case code == http.StatusNotFound:
 		return httpx.ErrNotFound.Wrap(fmt.Errorf("上游返回 404: %s", snippet))
+	case code == http.StatusBadRequest:
+		// 400 是「请求本身有问题」，不是连不上。混在 502 里会让 App 显示
+		// 「检查 NAS 是否在运行」，把人往错误方向带（删歌撞到已不存在的文件就是这种）。
+		return httpx.ErrInvalidRequest.Wrap(fmt.Errorf("上游返回 400: %s", snippet))
 	case code >= 500:
 		return httpx.ErrUpstreamUnreachable.Wrap(fmt.Errorf("上游返回 %d: %s", code, snippet))
 	default:

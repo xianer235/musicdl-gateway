@@ -42,6 +42,7 @@ App 与 music-dl 之间的聚合网关。App 只跟它说话，由它维护上�
 - **F3** 按「IP + 令牌」限流（默认 120 次/分钟，`/api/cover`、`/api/stream` 豁免）
 - **D3** 封面地址支持 URL 签名 `tk`：系统播放器/锁屏卡无需 Authorization 头也能加载封面
 - **D2/D4** `GET /api/library/collections`、`POST /api/library/refresh`
+- **D5** `DELETE /api/library/tracks/{id}`：删除 NAS 上的曲目。只接受曲库缓存里已有的 id，路径与「文件必须在下载目录内」由上游校验；成功后作废整库缓存。上游对「文件已不存在」回 400，网关翻成 404 而不是 502——删歌撞到已删文件不是「连不上 NAS」
 - **D3 补全**：`GET /api/cover?id=` 走上游 `/music/local_music/cover`，本地曲目能取到内嵌封面
 - **G2** `GET /api/selfcheck`：三个固定用例验证上游页面结构（搜索 ≥20 首、榜单 ≥7 分组、库非空）
 

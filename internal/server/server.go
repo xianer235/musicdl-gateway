@@ -64,6 +64,11 @@ func New(d Deps) http.Handler {
 	// D1 本地库列表、B1 取播放地址：都要 Bearer 令牌。
 	mux.Handle("GET /api/library/tracks", requireAuth(lib))
 	mux.Handle("GET /api/play/local/{id}", requireAuth(http.HandlerFunc(lib.servePlay)))
+	// 删除 NAS 上的曲目：写操作，必须带 Bearer；只认曲库里已有的 id。
+	mux.Handle("DELETE /api/library/tracks/{id}", requireAuth(&libraryDeleteHandler{
+		lib:    lib.lib,
+		client: d.Upstream,
+	}))
 
 	// B2 音频流：**故意不套 Bearer**。令牌在 URL 里自带签名与有效期，
 	// 播放器（iOS AVPlayer）不必设置请求头就能播。

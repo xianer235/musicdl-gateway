@@ -101,6 +101,17 @@ func (l *Library) All(ctx context.Context) ([]Track, error) {
 	return l.tracks, nil
 }
 
+// Invalidate 让下一次 All 重新向上游拉取。
+//
+// 删歌之后必须调用：否则 5 分钟缓存里还留着已经不存在的曲目，
+// App 刷新列表仍然能看见它、点播放才发现文件没了。
+// 只清 loadedAt 不清 tracks：重拉失败时还能退回旧数据，列表不会突然空掉。
+func (l *Library) Invalidate() {
+	l.mu.Lock()
+	l.loadedAt = time.Time{}
+	l.mu.Unlock()
+}
+
 // ByID 按 id 取单曲。调用前不要求先调 All。
 func (l *Library) ByID(ctx context.Context, id string) (Track, bool, error) {
 	if _, err := l.All(ctx); err != nil {
