@@ -61,6 +61,9 @@ func New(d Deps) http.Handler {
 		signer:    signer,
 		streamTTL: streamTTL,
 	}
+	// 在线匹配（封面/歌词兜底）复用同一个整库缓存：它要按 id 反查歌名+歌手。
+	// 只在播放链路里用到，不参与列表，所以不会拖慢翻页。
+	onlineMatcher := newMatcher(d.Upstream, lib.lib)
 	// D1 本地库列表、B1 取播放地址：都要 Bearer 令牌。
 	mux.Handle("GET /api/library/tracks", requireAuth(lib))
 	mux.Handle("GET /api/play/local/{id}", requireAuth(http.HandlerFunc(lib.servePlay)))
@@ -78,7 +81,13 @@ func New(d Deps) http.Handler {
 	// 播放页与锁屏卡由系统播放器直接加载封面，带不了 Authorization 头；
 	// 因此除 Bearer 外还接受 URL 里的签名 tk（App 用同一规则计算）。
 	// 封面地址来自 /api/library 的返回，签名保证只有拿到令牌的客户端才能拼出。
-	mux.Handle("GET /api/cover", &coverHandler{client: d.Upstream, token: d.Config.Token, signer: coverSigner})
+	mux.Handle("GET /api/cover", &coverHandler{
+		client:  d.Upstream,
+		token:   d.Config.Token,
+		signer:  coverSigner,
+		library: lib.lib,
+		matcher: onlineMatcher,
+	})
 
 	// A 探索接口（HTML → JSON），全部要 Bearer。
 	// 上游 /music/search 自身会并发多源并做部分成功，网关不重复造并发。
@@ -128,7 +137,12 @@ func New(d Deps) http.Handler {
 	mux.Handle("GET /api/play/{source}/{id}", requireAuth(play))
 
 	// B3 歌词 / B4 失败上报。
-	mux.Handle("GET /api/lyric/{source}/{id}", requireAuth(&lyricHandler{client: d.Upstream}))
+	// 歌词带上 library + matcher：本地曲目没有内嵌/同名歌词时按歌名在线补一份。
+	mux.Handle("GET /api/lyric/{source}/{id}", requireAuth(&lyricHandler{
+		client:  d.Upstream,
+		library: lib.lib,
+		matcher: onlineMatcher,
+	}))
 	mux.Handle("POST /api/play-feedback", requireAuth(&feedbackHandler{store: failures}))
 
 	// B2 批量可播性探测：给列表页预先标记「无可播放源」，播放时直接跳过。

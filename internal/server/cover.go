@@ -1,12 +1,15 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/xianer235/musicdl-gateway/internal/httpx"
 	"github.com/xianer235/musicdl-gateway/internal/sign"
@@ -30,6 +33,11 @@ type coverHandler struct {
 	client *upstream.Client
 	token  string
 	signer *sign.CoverSigner
+
+	// library + matcher 用于「文件里没有封面」时的在线匹配。
+	// 两者都可为 nil（单测或未启用时），此时行为退回纯透传。
+	library *Library
+	matcher *matcher
 }
 
 func (h *coverHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -45,9 +53,7 @@ func (h *coverHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// 本地曲目封面：上游 /music/local_music/cover?id=... 会从内嵌标签或
 	// 同名图片文件取图。这条路径没有 url 参数，不走 SSRF 检查。
 	if id := strings.TrimSpace(q.Get("id")); id != "" {
-		values := url.Values{}
-		values.Set("id", id)
-		h.serve(r, w, "/music/local_music/cover", values)
+		h.serveLocalCover(w, r, id)
 		return
 	}
 
@@ -80,7 +86,60 @@ func (h *coverHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if a := q.Get("artist"); a != "" {
 		values.Set("artist", a)
 	}
-	h.serve(r, w, "/music/cover_proxy", values)
+	if !h.serveImage(w, r, "/music/cover_proxy", values) {
+		httpx.WriteError(w, r, httpx.ErrUpstreamUnreachable.Wrap(
+			fmt.Errorf("取封面失败，上游没有返回图片")))
+	}
+}
+
+// serveLocalCover 按曲目 id 取封面，两级来源：
+//
+//  1. 文件本身：内嵌标签或同目录同名图片（上游 /music/local_music/cover）；
+//  2. 真没有时按「歌名 + 歌手」在线匹配一张。
+//
+// 第二级只在这一首被播放/展示时触发，不做整库批量匹配。
+func (h *coverHandler) serveLocalCover(w http.ResponseWriter, r *http.Request, id string) {
+	values := url.Values{}
+	values.Set("id", id)
+	if h.serveImage(w, r, "/music/local_music/cover", values) {
+		return
+	}
+
+	title, artist := h.trackLabels(r.Context(), id)
+	if h.matcher != nil && title != "" {
+		if found := h.matcher.find(r.Context(), title, artist); found != nil && found.Cover != "" {
+			values = url.Values{}
+			values.Set("url", found.Cover)
+			values.Set("name", title)
+			values.Set("artist", artist)
+			if h.serveImage(w, r, "/music/cover_proxy", values) {
+				return
+			}
+		}
+	}
+
+	// 封面缺失不该被 App 当成"没这首歌"，但也不能 200 空图。
+	httpx.WriteError(w, r, httpx.ErrUpstreamUnreachable.Wrap(
+		fmt.Errorf("本地曲目 %s 没有内嵌封面，也没匹配到在线封面", id)))
+}
+
+// trackLabels 从整库缓存反查歌名与歌手，用于在线匹配。
+// 查不到就返回空串，调用方跳过匹配（不影响「没有封面」这个结论）。
+func (h *coverHandler) trackLabels(ctx context.Context, id string) (title, artist string) {
+	if h.library == nil {
+		return "", ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	track, ok, err := h.library.ByID(ctx, id)
+	if err != nil {
+		slog.Warn("在线匹配：反查曲目失败", "id", id, "err", err)
+		return "", ""
+	}
+	if !ok {
+		return "", ""
+	}
+	return track.Name, track.Artist
 }
 
 // authorized：有效 tk 放行，否则回落到 Bearer。
@@ -100,26 +159,27 @@ func (h *coverHandler) authorized(r *http.Request) bool {
 	return httpx.HasValidBearer(r, h.token)
 }
 
-func (h *coverHandler) serve(r *http.Request, w http.ResponseWriter, path string, q url.Values) {
+// serveImage 把上游图片写进响应，成功返回 true。
+//
+// 失败**不写错误体**：调用方还要接着试下一个来源（内嵌 → 在线匹配），
+// 所以这里只回报结果，由调用方在全部失败后统一写错误。
+func (h *coverHandler) serveImage(w http.ResponseWriter, r *http.Request, path string, q url.Values) bool {
 	resp, err := h.client.Get(r.Context(), path, q)
 	if err != nil {
-		httpx.WriteError(w, r, err)
-		return
+		slog.Warn("取封面失败：请求上游出错", "path", path, "err", err)
+		return false
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		// 上游取不到图（404/502）时如实回 502：封面缺失不该被 App 当成"没这首歌"。
-		httpx.WriteError(w, r, httpx.ErrUpstreamUnreachable.Wrap(
-			fmt.Errorf("取封面失败，上游返回 %d", resp.StatusCode)))
-		return
+		slog.Info("取封面失败：上游非 200", "path", path, "status", resp.StatusCode)
+		return false
 	}
 
 	ct := resp.Header.Get("Content-Type")
 	if !strings.HasPrefix(ct, "image/") {
-		httpx.WriteError(w, r, httpx.ErrUpstreamParseFailed.Wrap(
-			fmt.Errorf("上游返回的不是图片: %q", ct)))
-		return
+		slog.Warn("取封面失败：上游返回的不是图片", "path", path, "contentType", ct)
+		return false
 	}
 
 	w.Header().Set("Content-Type", ct)
@@ -130,8 +190,10 @@ func (h *coverHandler) serve(r *http.Request, w http.ResponseWriter, path string
 
 	w.WriteHeader(http.StatusOK)
 	if err := upstream.CopyStream(w, resp.Body); err != nil && !isClientGone(err) {
-		httpx.WriteError(w, r, httpx.ErrInternal.Wrap(err))
+		// 响应头已经发出去了，这里只能记日志，不能再写错误体。
+		slog.Warn("封面传输中断", "path", path, "err", err)
 	}
+	return true
 }
 
 // isPrivateHost 判断主机名是否指向本机/内网/链路本地。

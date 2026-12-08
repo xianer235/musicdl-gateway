@@ -384,3 +384,28 @@ func TestCoverProxiesPublicURL(t *testing.T) {
 func urlQueryEscape(s string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(s, ":", "%3A"), "/", "%2F")
 }
+
+// 2026-12-08 的 bug：本地曲目封面经由 /api/cover?url= 代理，必然失败。
+// 上游给的是相对路径（/local_music/cover?id=...）或内网地址，
+// 两种都过不了 coverHandler 的校验，App 侧一首封面都显示不出来。
+// 所以本地曲目必须无条件按 id 取图。
+func TestLocalCoverPathAlwaysUsesID(t *testing.T) {
+	cases := []struct {
+		name     string
+		id       string
+		rawCover string
+		want     string
+	}{
+		{"相对路径", "local-1", "/local_music/cover?id=local-1", "/api/cover?id=local-1"},
+		{"内网绝对地址", "local-2", "http://music-dl:8080/local_music/cover?id=local-2", "/api/cover?id=local-2"},
+		{"外网地址也按 id 取", "local-3", "https://p1.music.126.net/a.jpg", "/api/cover?id=local-3"},
+		{"上游没给 cover", "local-4", "", "/api/cover?id=local-4"},
+		{"没有 id 才退回原始地址", "", "https://p1.music.126.net/a.jpg", "/api/cover?url=https%3A%2F%2Fp1.music.126.net%2Fa.jpg"},
+	}
+	for _, c := range cases {
+		if got := localCoverPath(c.id, c.rawCover); got != c.want {
+			t.Errorf("%s: localCoverPath(%q, %q) = %q, want %q",
+				c.name, c.id, c.rawCover, got, c.want)
+		}
+	}
+}

@@ -32,7 +32,15 @@ type htmlClient interface {
 
 // fetchHTML 请求上游页面并返回 HTML 文本。
 func (h *exploreHandler) fetchHTML(ctx context.Context, p string, q url.Values) (string, error) {
-	resp, err := h.client.Get(ctx, p, q)
+	return fetchHTMLPage(ctx, h.client, p, q)
+}
+
+// fetchHTMLPage 是包级的页面抓取，供探索接口与在线匹配（match.go）共用。
+//
+// 抽出来是为了让「状态码、体积上限、登录页特征」这三道检查只有一份实现：
+// 在线匹配若漏掉登录页检查，会把登录页当搜索结果解析成空，静默匹配失败。
+func fetchHTMLPage(ctx context.Context, client htmlClient, p string, q url.Values) (string, error) {
+	resp, err := client.Get(ctx, p, q)
 	if err != nil {
 		return "", err
 	}

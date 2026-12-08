@@ -154,6 +154,13 @@ func (h *playHandler) respond(
 	}
 	streamPath := "/api/stream/" + token
 
+	// 本地曲目的封面必须按 id 取：上游给的地址是相对路径或内网地址，
+	// 走 /api/cover?url= 一定被拒（详见 localCoverPath 的说明）。
+	cover := coverPath(p.Cover)
+	if p.Source == "local" {
+		cover = localCoverPath(p.ID, p.Cover)
+	}
+
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"url":          absoluteURL(r, streamPath),
 		"path":         streamPath,
@@ -167,7 +174,7 @@ func (h *playHandler) respond(
 			"title":  p.Name,
 			"artist": p.Artist,
 			"album":  p.Album,
-			"cover":  coverPath(p.Cover),
+			"cover":  cover,
 		},
 	})
 

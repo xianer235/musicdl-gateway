@@ -213,18 +213,22 @@ func coverPath(raw string) string {
 
 // localCoverPath 是本地曲目专用的封面路径。
 //
-// 上游 local_music 列表里的 cover 常常是空串（文件明明内嵌了封面），
-// 只把上游字段搬过来会让 App 一律显占位图。这里在为空时回落到
-// `/api/cover?id=<曲目id>`——那条路走上游 /music/local_music/cover，
-// 会从内嵌标签或同名图片文件现取，正是 App 需要的那张图。
+// **本地曲目一律按 id 取图**，不走上游给的 cover 字段，原因有两条：
+//  1. 上游给的 cover 常是相对路径（`/local_music/cover?id=...`），
+//     而 /api/cover?url= 只接受 http/https 绝对地址，转过去必然 400；
+//  2. 即便上游给的是绝对地址，那也指向内网（music-dl 自己），
+//     会被 /api/cover 的 SSRF 检查拦掉。
+//
+// 按 id 走的是固定上游路径 /music/local_music/cover，不做 URL 校验，
+// 而且它覆盖两种情况：文件内嵌封面、同目录同名图片。
+// 2026-12-08 之前这里的逻辑是「上游 cover 非空就用 url 代理」，
+// 结果 App 侧 NAS 曲目一首封面都显示不出来（歌词正常，因为歌词不走 URL）。
 func localCoverPath(id, rawCover string) string {
-	if p := coverPath(rawCover); p != "" {
-		return p
+	if id != "" {
+		return "/api/cover?id=" + url.QueryEscape(id)
 	}
-	if id == "" {
-		return ""
-	}
-	return "/api/cover?id=" + url.QueryEscape(id)
+	// 没有 id 时才退回原始地址，纯属兜底（正常列表项都有 id）。
+	return coverPath(rawCover)
 }
 
 // ---- handlers ----
