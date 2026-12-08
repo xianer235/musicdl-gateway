@@ -21,8 +21,12 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
 # 时区数据不装 tzdata 包，改由程序内置（见 cmd/gateway/main.go 的 time/tzdata）。
 FROM alpine:3.20
 
+# /data 是 App 备份（歌单）的存放位置。先建好并交给 gateway 用户：
+# docker 初始化命名卷时会沿用镜像里该目录的属主，非 root 进程才写得进去。
 RUN apk add --no-cache ca-certificates \
-    && adduser -D -H -u 10001 gateway
+    && adduser -D -H -u 10001 gateway \
+    && mkdir -p /data \
+    && chown gateway:gateway /data
 
 COPY --from=build /out/gateway /usr/local/bin/gateway
 

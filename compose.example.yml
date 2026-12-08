@@ -39,7 +39,12 @@ services:
       MUSICDL_TIMEOUT: 10s
       GATEWAY_LOG_LEVEL: info
       GATEWAY_RATE_LIMIT_PER_MIN: 120
+      GATEWAY_DATA_DIR: /data
       TZ: Asia/Shanghai
+    volumes:
+      # App 备份（歌单）的存放位置。少了这一行，备份只活在容器里，
+      # 下一次 up -d 重建就没了。
+      - gateway-state:/data
     ports:
       # 只有网关需要暴露到宿主机，App 连这个端口
       - "8090:8080"
@@ -52,10 +57,13 @@ services:
         max-file: "3"
 
 networks:
-  # 同一个 compose 文件里共享一个网络，名字随意。两个服务都要列在 networks 下，
-  # 否则会各自落到默认网络里，互相解析不到名字。
+# 同一个 compose 文件里共享一个网络，名字随意。两个服务都要列在 networks 下，
+# 否则会各自落到默认网络里，互相解析不到名字。
   musicdl:
     driver: bridge
+
+volumes:
+  gateway-state:
 
 
 # ============================================================================
@@ -80,7 +88,10 @@ networks:
 #         MUSICDL_ADMIN_USERNAME: admin
 #         MUSICDL_ADMIN_PASSWORD: 你的music-dl密码
 #         GATEWAY_TOKEN: 自己敲一串30位左右的字母数字
+#         GATEWAY_DATA_DIR: /data
 #         TZ: Asia/Shanghai
+#       volumes:
+#         - gateway-state:/data
 #       ports:
 #         - "8090:8080"
 #       networks:
@@ -89,6 +100,8 @@ networks:
 #     musicdl:
 #       name: musicdl_net
 #       external: true
+#   volumes:
+#     gateway-state:
 #
 # 注意：external 网络下不能靠 compose 自动建网络，顺序上 music-dl 要先起过
 # 至少一次，网络才会存在。

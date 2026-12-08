@@ -184,3 +184,34 @@ func TestRedactedHidesSecrets(t *testing.T) {
 		}
 	}
 }
+
+func TestDataDir(t *testing.T) {
+	cfg, err := LoadFrom(env(map[string]string{
+		"GATEWAY_TOKEN":    validToken(),
+		"GATEWAY_DATA_DIR": "/data/",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 末尾斜杠要清掉，否则拼路径会变成 /data//app-state。
+	if cfg.DataDir != "/data" {
+		t.Errorf("DataDir = %q，期望 /data", cfg.DataDir)
+	}
+
+	// 相对路径拒绝：容器里的工作目录不确定，写错地方等于没备份。
+	if _, err := LoadFrom(env(map[string]string{
+		"GATEWAY_TOKEN":    validToken(),
+		"GATEWAY_DATA_DIR": "data",
+	})); err == nil || !strings.Contains(err.Error(), "GATEWAY_DATA_DIR") {
+		t.Errorf("相对路径应当报错，实际 err=%v", err)
+	}
+
+	// 不配就是关闭备份，不报错。
+	cfg, err = LoadFrom(env(map[string]string{"GATEWAY_TOKEN": validToken()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DataDir != "" {
+		t.Errorf("未配置时 DataDir = %q，期望为空", cfg.DataDir)
+	}
+}

@@ -62,6 +62,7 @@ App 与 music-dl 之间的聚合网关。App 只跟它说话，由它维护上�
 | `MUSICDL_SWITCH_THRESHOLD` | 否 | `0.75` | B1 换源分数阈值，低于此分不换（《稻香》→ Demo 是 0.53） |
 | `GATEWAY_LOG_LEVEL` | 否 | `info` | `debug` / `info` / `warn` / `error` |
 | `GATEWAY_RATE_LIMIT_PER_MIN` | 否 | `120` | 每客户端（IP + 令牌）每分钟请求上限；`0` 关闭。`/api/cover`、`/api/stream` 不受限 |
+| `GATEWAY_DATA_DIR` | 否 | — | App 备份（歌单）的存放目录，建议 `/data` 并挂一个卷；不配则该接口返回 503 |
 | ~~`AUTO_SAVE_ON_PLAY`~~ | — | — | 已移除。改由 App 设置控制：播放请求带 `autoSave=1` 才入库 |
 | `TZ` | 否 | `Asia/Shanghai` | 容器时区，只影响日志里的时间戳 |
 
@@ -308,6 +309,8 @@ curl -s -o /dev/null -D - -r 0-1023 "<上一步的 url>" | head -6
 | `GET /api/lyric/{source}/{id}` | 是 | 歌词，无歌词返回 `{"lrc":null}` |
 | `POST /api/play-feedback` | 是 | 上报播放失败，24h 内不再重试该曲 |
 | `GET /api/stream/{token}` | **否** | 音频流，令牌在 URL 里 |
+| `GET /api/app-state/{name}` | 是 | 读 App 备份（目前只有 `playlists`），没有备份时返回 `rev=0`、`data=null` |
+| `PUT /api/app-state/{name}` | 是 | 写 App 备份，body `{baseRev, data}`；`baseRev` 对不上返回 409 + 服务器当前那份 |
 | `GET /api/cover?url=` | 是 | 在线封面代理，拒绝内网地址 |
 | `GET /api/cover?id=` | 是 | 本地曲目封面（内嵌标签 / 同名图片） |
 | `GET /api/search?q=&type=&sources=` | 是 | 搜索，`type=song\|playlist\|album` |

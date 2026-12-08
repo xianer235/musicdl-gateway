@@ -28,9 +28,17 @@ services:
       GATEWAY_LOG_LEVEL: info
       # 限流：每客户端（IP + 令牌）每分钟请求数，0 关闭。/api/cover、/api/stream 不受限
       GATEWAY_RATE_LIMIT_PER_MIN: 120
+      # App 数据（歌单）备份的存放目录。不配也能跑，只是备份接口返回
+      # 「服务器没有开启数据目录」。挂上下面那个 volumes 就会自动生效。
+      GATEWAY_DATA_DIR: /data
       # 点播自动入库：true 时点一首歌就异步入队保存到 NAS，默认关闭
       # 日志时间用本地时区，否则默认 UTC，看日志要自己加 8 小时
       TZ: Asia/Shanghai
+
+    volumes:
+      # 命名卷：容器重建、重新 pull 镜像都不会丢。千万别省这一行，
+      # 否则备份只存在容器里，下一次 docker compose up -d 就没了。
+      - gateway-state:/data
 
     ports:
       # 左边是宿主机端口，和 music-dl 的 8080 错开。被占用了改左边的数字
@@ -42,3 +50,8 @@ services:
         # 小内存机器上日志必须有上限，否则会像之前的 auth.log 一样把磁盘撑爆
         max-size: "10m"
         max-file: "3"
+
+volumes:
+  # App 备份（歌单）的命名卷。数据在 /var/lib/docker/volumes/ 下，
+  # 只要不删卷，重装容器、换镜像都还在。
+  gateway-state:

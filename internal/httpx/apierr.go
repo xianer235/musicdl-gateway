@@ -18,6 +18,12 @@ const (
 	CodeUpstreamParseFailed = "upstream_parse_failed"
 	CodeUpstreamUnplayable  = "upstream_unplayable"
 	CodeInternal            = "internal"
+
+	// CodeConflict：PUT 备份时 baseRev 与服务器不一致（另一台设备先写了）。
+	CodeConflict = "conflict"
+
+	// CodeStorageUnavailable：网关没有可写的数据目录（没挂 /data 卷）。
+	CodeStorageUnavailable = "storage_unavailable"
 )
 
 // Error 是网关所有失败路径的统一表示。
@@ -115,6 +121,22 @@ var (
 		Status:  500,
 		Code:    CodeInternal,
 		Message: "网关内部错误",
+	}
+	ErrConflict = &Error{
+		Status:  409,
+		Code:    CodeConflict,
+		Message: "这份备份已被其它设备更新",
+		Hint:    "重新读取后再写一次",
+	}
+	// ErrStateStorage 表示网关没地方存 App 的备份。
+	// 这是**部署缺配置**，不是服务坏了：容器默认没有数据卷，
+	// 必须显式给 /data 挂一个卷并把 GATEWAY_DATA_DIR 指过去，
+	// 否则容器重建一次备份就没了，比没有备份更糟。
+	ErrStateStorage = &Error{
+		Status:  503,
+		Code:    CodeStorageUnavailable,
+		Message: "服务器没有开启数据目录，暂时存不了备份",
+		Hint:    "给网关容器挂一个数据卷（/data），并设置 GATEWAY_DATA_DIR=/data，然后重启容器",
 	}
 	// ErrClientGone 表示客户端已断开（手机切网、用户取消），
 	// 此时写响应没有意义，WriteError 会静默跳过。

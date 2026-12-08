@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +38,11 @@ type Config struct {
 
 	LogLevel        slog.Level
 	ShutdownTimeout time.Duration
+
+	// DataDir 是网关自己的数据目录（存 App 备份），空表示未开启。
+	// 只接受显式配置：容器里默认路径能写、但容器一重建就丢，
+	// 那种「看起来存上了、其实没了」比直接报错更难发现。
+	DataDir string
 }
 
 // HasUpstreamCredentials 表示是否配置了上游管理员账号。
@@ -156,6 +162,14 @@ func LoadFrom(get func(string) string) (*Config, error) {
 		cfg.LogLevel = lvl
 	}
 
+	// --- 可选：数据目录（App 备份） ---
+	if raw := strings.TrimSpace(get("GATEWAY_DATA_DIR")); raw != "" {
+		if !filepath.IsAbs(raw) {
+			return nil, fmt.Errorf("GATEWAY_DATA_DIR 必须是绝对路径（当前 %q），例如 /data", raw)
+		}
+		cfg.DataDir = filepath.Clean(raw)
+	}
+
 	return cfg, nil
 }
 
@@ -183,7 +197,16 @@ func (c *Config) Redacted() []any {
 		"tokenLen", len(c.Token),
 		"timeout", c.UpstreamTimeout.String(),
 		"ratePerMin", c.RateLimitPerMin,
+		"dataDir", redactPath(c.DataDir),
 	}
+}
+
+// redactPath 只报「开没开」，不把宿主路径写进日志。
+func redactPath(path string) string {
+	if path == "" {
+		return "(未开启)"
+	}
+	return "已配置"
 }
 
 func mask(s string) string {

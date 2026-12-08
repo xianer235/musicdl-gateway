@@ -134,8 +134,13 @@ func New(d Deps) http.Handler {
 	}
 	mux.Handle("GET /api/play/{source}/{id}", requireAuth(play))
 
-	// B3 歌词 / B4 失败上报。
-	// 歌词带上 library + matcher：本地曲目没有内嵌/同名歌词时按歌名在线补一份。
+	// App 自己的数据备份（歌单）：本地是真相，这里只做异地存一份。
+	// 没配 GATEWAY_DATA_DIR 时返回 503 + 明确的处理办法，不静默丢数据。
+	appState := &appStateHandler{dir: d.Config.DataDir}
+	mux.Handle("GET /api/app-state/{name}", requireAuth(http.HandlerFunc(appState.get)))
+	mux.Handle("PUT /api/app-state/{name}", requireAuth(http.HandlerFunc(appState.put)))
+
+	// B3 歌词 / B4 失败上报。	// 歌词带上 library + matcher：本地曲目没有内嵌/同名歌词时按歌名在线补一份。
 	mux.Handle("GET /api/lyric/{source}/{id}", requireAuth(&lyricHandler{
 		client:  d.Upstream,
 		library: lib.lib,
