@@ -128,11 +128,9 @@ func New(d Deps) http.Handler {
 		streamTTL: streamTTL,
 		failures:  failures,
 		probes:    probes,
-	}
-	if d.Config.AutoSaveOnPlay {
-		// C7：点播成功后异步入队。挂在 play handler 上而不是做成全局中间件，
-		// 因为它只关心「真的拿到了播放地址」这一件事。
-		play.autoSave = newAutoSaver(downloads)
+		// C7：点播成功后异步入队。是否真的入库由**客户端每次播放时**
+		// 传的 autoSave=1 决定（App 设置里的开关），不再看服务端环境变量。
+		autoSave: newAutoSaver(downloads),
 	}
 	mux.Handle("GET /api/play/{source}/{id}", requireAuth(play))
 

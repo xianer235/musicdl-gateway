@@ -409,3 +409,24 @@ func TestLocalCoverPathAlwaysUsesID(t *testing.T) {
 		}
 	}
 }
+
+// 「新入库」按文件修改时间倒序：这是首页唯一依赖时间排序的入口，
+// 空时间必须排最后，否则没有 mtime 的老曲目会占满前十。
+func TestSortTracksRecent(t *testing.T) {
+	in := []Track{
+		{ID: "a", Name: "a", ModifiedAt: "2026-12-01 10:00:00"},
+		{ID: "old", Name: "old"},
+		{ID: "c", Name: "c", ModifiedAt: "2026-12-08 09:00:00"},
+		{ID: "b", Name: "b", ModifiedAt: "2026-12-05 20:00:00"},
+	}
+	got := sortTracks(in, "recent")
+	want := []string{"c", "b", "a", "old"}
+	for i := range want {
+		if got[i].ID != want[i] {
+			t.Fatalf("recent 排序第 %d 位 = %q，想要 %q", i, got[i].ID, want[i])
+		}
+	}
+	if in[0].ID != "a" {
+		t.Fatal("sortTracks 不应改动入参顺序")
+	}
+}

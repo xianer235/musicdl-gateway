@@ -100,7 +100,11 @@ func TestPlayTriggersAutoSave(t *testing.T) {
 	h := newTestPlayHandler(f)
 	h.autoSave = newAutoSaver(q)
 
-	r := httptest.NewRequest(http.MethodGet, "/api/play/netease/abc?name=x", nil)
+	r := httptest.NewRequest(
+		http.MethodGet,
+		"/api/play/netease/abc?name=x&autoSave=1",
+		nil,
+	)
 	r.SetPathValue("source", "netease")
 	r.SetPathValue("id", "abc")
 	w := httptest.NewRecorder()
@@ -116,5 +120,32 @@ func TestPlayTriggersAutoSave(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("播放成功后未触发自动入库")
+	}
+}
+
+// 不带 autoSave 参数时不能入库：开关现在只在 App 设置里，服务端没有
+// 「全局强制入库」。如果这里退化成「有 autoSaver 就入库」，用户的开关
+// 等于失效，且会把整库塞满。
+func TestPlaySkipsAutoSaveWithoutRequestFlag(t *testing.T) {
+	q := newFakeQueue()
+	f := &fakeJSONGetter{responses: map[string]any{
+		"/music/inspect": map[string]any{"valid": true, "status": "valid"},
+	}}
+	h := newTestPlayHandler(f)
+	h.autoSave = newAutoSaver(q)
+
+	r := httptest.NewRequest(http.MethodGet, "/api/play/netease/abc?name=x", nil)
+	r.SetPathValue("source", "netease")
+	r.SetPathValue("id", "abc")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Fatalf("播放接口 = %d（body=%s）", w.Code, w.Body.String())
+	}
+
+	select {
+	case songs := <-q.got:
+		t.Fatalf("没带 autoSave 却入库了: %+v", songs)
+	case <-time.After(200 * time.Millisecond):
 	}
 }

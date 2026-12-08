@@ -40,9 +40,6 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.RateLimitPerMin != 120 {
 		t.Errorf("默认限流 = %d，期望 120", cfg.RateLimitPerMin)
 	}
-	if cfg.AutoSaveOnPlay {
-		t.Error("默认不应自动入库")
-	}
 }
 
 func TestLoadOverrides(t *testing.T) {
@@ -56,7 +53,6 @@ func TestLoadOverrides(t *testing.T) {
 		"MUSICDL_SWITCH_THRESHOLD":   "0.6",
 		"GATEWAY_LOG_LEVEL":          "debug",
 		"GATEWAY_RATE_LIMIT_PER_MIN": "0",
-		"AUTO_SAVE_ON_PLAY":          "true",
 	}))
 	if err != nil {
 		t.Fatalf("不应报错: %v", err)
@@ -81,9 +77,6 @@ func TestLoadOverrides(t *testing.T) {
 	}
 	if cfg.RateLimitPerMin != 0 {
 		t.Errorf("限流 = %d，期望 0（关闭）", cfg.RateLimitPerMin)
-	}
-	if !cfg.AutoSaveOnPlay {
-		t.Error("AUTO_SAVE_ON_PLAY=true 未生效")
 	}
 }
 
@@ -158,14 +151,6 @@ func TestLoadErrors(t *testing.T) {
 				"GATEWAY_RATE_LIMIT_PER_MIN": "-1",
 			},
 			want: "GATEWAY_RATE_LIMIT_PER_MIN",
-		},
-		{
-			name: "自动入库开关非法",
-			kv: map[string]string{
-				"GATEWAY_TOKEN":     validToken(),
-				"AUTO_SAVE_ON_PLAY": "yes-please",
-			},
-			want: "AUTO_SAVE_ON_PLAY",
 		},
 	}
 

@@ -395,6 +395,11 @@ func sortTracks(in []Track, field string) []Track {
 		sort.SliceStable(out, func(i, j int) bool { return out[i].Size > out[j].Size })
 	case "duration":
 		sort.SliceStable(out, func(i, j int) bool { return out[i].Duration > out[j].Duration })
+	case "recent", "newest", "modified":
+		// 首页「新入库」用：按文件修改时间倒序，空时间排最后。
+		// 上游给的是可比较的时间字符串（RFC3339 或 "2006-01-02 15:04:05"），
+		// 同一种格式下直接按字典序比即可。
+		sort.SliceStable(out, func(i, j int) bool { return out[i].ModifiedAt > out[j].ModifiedAt })
 	}
 	return out
 }

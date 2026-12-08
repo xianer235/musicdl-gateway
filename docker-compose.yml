@@ -29,7 +29,6 @@ services:
       # 限流：每客户端（IP + 令牌）每分钟请求数，0 关闭。/api/cover、/api/stream 不受限
       GATEWAY_RATE_LIMIT_PER_MIN: 120
       # 点播自动入库：true 时点一首歌就异步入队保存到 NAS，默认关闭
-      AUTO_SAVE_ON_PLAY: "false"
       # 日志时间用本地时区，否则默认 UTC，看日志要自己加 8 小时
       TZ: Asia/Shanghai
 

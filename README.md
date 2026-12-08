@@ -38,7 +38,7 @@ App 与 music-dl 之间的聚合网关。App 只跟它说话，由它维护上�
 - **B4** `POST /api/play-feedback`：24 小时失败黑名单
 - **C2/C3/C4/C5**：`POST /api/downloads`（入队）、`POST /api/downloads/container`（整单）、`GET /api/downloads`（队列）、`POST /api/downloads/{id}/{action}`（取消/重试）
 - **C6** `GET /api/downloads/history`：下载历史（上游 `/music/api/downloads/records` 归一化）
-- **C7** `AUTO_SAVE_ON_PLAY=true`：点播成功后异步入队保存（同一首 10 分钟内只提交一次）
+- **C7** 点播自动入库：App 每次播放时带 `autoSave=1` 才入队（同一首 10 分钟内只提交一次）。服务端没有全局开关，环境变量 `AUTO_SAVE_ON_PLAY` 已移除。
 - **F3** 按「IP + 令牌」限流（默认 120 次/分钟，`/api/cover`、`/api/stream` 豁免）
 - **D3** 封面地址支持 URL 签名 `tk`：系统播放器/锁屏卡无需 Authorization 头也能加载封面
 - **D2/D4** `GET /api/library/collections`、`POST /api/library/refresh`
@@ -62,7 +62,7 @@ App 与 music-dl 之间的聚合网关。App 只跟它说话，由它维护上�
 | `MUSICDL_SWITCH_THRESHOLD` | 否 | `0.75` | B1 换源分数阈值，低于此分不换（《稻香》→ Demo 是 0.53） |
 | `GATEWAY_LOG_LEVEL` | 否 | `info` | `debug` / `info` / `warn` / `error` |
 | `GATEWAY_RATE_LIMIT_PER_MIN` | 否 | `120` | 每客户端（IP + 令牌）每分钟请求上限；`0` 关闭。`/api/cover`、`/api/stream` 不受限 |
-| `AUTO_SAVE_ON_PLAY` | 否 | `false` | 点播成功后异步入队保存到 NAS；同一首 10 分钟内只提交一次 |
+| ~~`AUTO_SAVE_ON_PLAY`~~ | — | — | 已移除。改由 App 设置控制：播放请求带 `autoSave=1` 才入库 |
 | `TZ` | 否 | `Asia/Shanghai` | 容器时区，只影响日志里的时间戳 |
 
 这些值**直接写在 compose 文件的 `environment:` 里**，不需要 `.env`。`docker-compose.yml` 里已经填好默认值，通常只改 `GATEWAY_TOKEN` 和 `MUSICDL_ADMIN_PASSWORD` 两行。

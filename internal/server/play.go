@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/xianer235/musicdl-gateway/internal/httpx"
@@ -179,7 +180,22 @@ func (h *playHandler) respond(
 	})
 
 	// 播放地址已经返回，自动入库放到后台：入队再慢、再失败都不影响这次播放。
-	if h.autoSave != nil {
+	// 只有客户端显式带了 autoSave=1 才入库 —— 开关在 App 设置里，服务端
+	// 不再有「全局强制入库」的配置。
+	if h.autoSave != nil && autoSaveRequested(r) {
 		h.autoSave.trigger(httpx.GetRequestID(r.Context()), p)
+	}
+}
+
+// autoSaveRequested 判断这次点播是否要顺手存到 NAS。
+//
+// 只认 `1` / `true`（不区分大小写），其它值一律当关闭：宁可少存一首，
+// 也不要因为一个拼错的参数把整库塞满。
+func autoSaveRequested(r *http.Request) bool {
+	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("autoSave"))) {
+	case "1", "true":
+		return true
+	default:
+		return false
 	}
 }

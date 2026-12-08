@@ -35,9 +35,6 @@ type Config struct {
 	// RateLimitPerMin 是「客户端 IP + 令牌」的每分钟请求上限，0 表示关闭。
 	RateLimitPerMin int
 
-	// AutoSaveOnPlay 开启后，点播成功会异步把曲目加入下载队列。
-	AutoSaveOnPlay bool
-
 	LogLevel        slog.Level
 	ShutdownTimeout time.Duration
 }
@@ -150,15 +147,6 @@ func LoadFrom(get func(string) string) (*Config, error) {
 		cfg.RateLimitPerMin = n
 	}
 
-	// --- 可选：点播自动入库 ---
-	if raw := strings.TrimSpace(get("AUTO_SAVE_ON_PLAY")); raw != "" {
-		b, err := strconv.ParseBool(raw)
-		if err != nil {
-			return nil, fmt.Errorf("AUTO_SAVE_ON_PLAY 只能是 true/false（当前 %q）", raw)
-		}
-		cfg.AutoSaveOnPlay = b
-	}
-
 	// --- 可选：日志级别 ---
 	if raw := strings.TrimSpace(get("GATEWAY_LOG_LEVEL")); raw != "" {
 		lvl, err := parseLevel(raw)
@@ -195,7 +183,6 @@ func (c *Config) Redacted() []any {
 		"tokenLen", len(c.Token),
 		"timeout", c.UpstreamTimeout.String(),
 		"ratePerMin", c.RateLimitPerMin,
-		"autoSaveOnPlay", c.AutoSaveOnPlay,
 	}
 }
 
