@@ -108,8 +108,8 @@ func (h *exploreHandler) search(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 歌单/专辑上游抓取慢（全平台歌单曾实测 46 秒），给它更宽的超时；
-	// 单曲搜索保持 8 秒，符合功能清单 A1 的单源超时约定。
+	// 歌单/专辑走的上游页面更重，给它更宽的超时兜底；单曲搜索保持 8 秒。
+	// 早期「全平台歌单要 46 秒」是估算、实测正常几秒；这里的宽超时只是兜底，不代表预期耗时。
 	timeout := 8 * time.Second
 	if typ != "song" {
 		timeout = 60 * time.Second

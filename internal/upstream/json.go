@@ -38,12 +38,22 @@ func (c *Client) GetJSON(ctx context.Context, p string, q url.Values, v any) err
 // 绝不能把浏览器的 Origin 透传过去，所以这里只设置 X-Requested-With，
 // 上游检查 Sec-Fetch-Site 为空即放行（见 music-dl write_guard.go）。
 func (c *Client) PostJSON(ctx context.Context, p string, body []byte, v any) error {
+	return c.writeJSON(ctx, http.MethodPost, p, body, v)
+}
+
+// PutJSON 与 PostJSON 同样带写校验头，用于 music-dl 的改名类接口。
+func (c *Client) PutJSON(ctx context.Context, p string, body []byte, v any) error {
+	return c.writeJSON(ctx, http.MethodPut, p, body, v)
+}
+
+// DeleteJSON 发起 DELETE 并把上游 JSON 解到 v（队列删除等写操作）。
+func (c *Client) DeleteJSON(ctx context.Context, p string, q url.Values, v any) error {
 	header := http.Header{}
 	header.Set("X-Requested-With", "XMLHttpRequest")
 	resp, err := c.Do(ctx, Request{
-		Method: http.MethodPost,
+		Method: http.MethodDelete,
 		Path:   p,
-		Body:   body,
+		Query:  q,
 		Header: header,
 	})
 	if err != nil {
@@ -53,14 +63,19 @@ func (c *Client) PostJSON(ctx context.Context, p string, body []byte, v any) err
 	return decodeBody(resp, v)
 }
 
-// Delete 发起 DELETE 并把上游 JSON 解到 v（队列删除等写操作）。
-func (c *Client) DeleteJSON(ctx context.Context, p string, q url.Values, v any) error {
+// DeleteJSONBody 用于「批量删歌」这类把 id 放在 body 里的 DELETE 接口。
+// 上游 collection 的删歌接口同时支持 query 与 JSON body，批量只能走 body。
+func (c *Client) DeleteJSONBody(ctx context.Context, p string, body []byte, v any) error {
+	return c.writeJSON(ctx, http.MethodDelete, p, body, v)
+}
+
+func (c *Client) writeJSON(ctx context.Context, method, p string, body []byte, v any) error {
 	header := http.Header{}
 	header.Set("X-Requested-With", "XMLHttpRequest")
 	resp, err := c.Do(ctx, Request{
-		Method: http.MethodDelete,
+		Method: method,
 		Path:   p,
-		Query:  q,
+		Body:   body,
 		Header: header,
 	})
 	if err != nil {

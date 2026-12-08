@@ -168,6 +168,13 @@ func New(d Deps) http.Handler {
 	collections := &collectionsHandler{client: d.Upstream}
 	mux.Handle("GET /api/library/collections", requireAuth(http.HandlerFunc(collections.list)))
 	mux.Handle("GET /api/library/collections/{id}/songs", requireAuth(http.HandlerFunc(collections.songs)))
+	// 歌单写接口：App 把本地歌单的在线曲目镜像到 music-dl，电脑网页端才看得到。
+	collectionWrites := &collectionWriteHandler{client: d.Upstream}
+	mux.Handle("POST /api/library/collections", requireAuth(http.HandlerFunc(collectionWrites.create)))
+	mux.Handle("PUT /api/library/collections/{id}", requireAuth(http.HandlerFunc(collectionWrites.rename)))
+	mux.Handle("DELETE /api/library/collections/{id}", requireAuth(http.HandlerFunc(collectionWrites.delete)))
+	mux.Handle("POST /api/library/collections/{id}/songs", requireAuth(http.HandlerFunc(collectionWrites.addSongs)))
+	mux.Handle("DELETE /api/library/collections/{id}/songs", requireAuth(http.HandlerFunc(collectionWrites.removeSongs)))
 	mux.Handle("POST /api/library/refresh", requireAuth(&refreshHandler{client: d.Upstream}))
 	mux.Handle("GET /api/selfcheck", requireAuth(&selfcheckHandler{client: d.Upstream, explore: ex}))
 
