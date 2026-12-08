@@ -43,7 +43,8 @@ App 与 music-dl 之间的聚合网关。App 只跟它说话，由它维护上�
 - **D3** 封面地址支持 URL 签名 `tk`：系统播放器/锁屏卡无需 Authorization 头也能加载封面
 - **D2/D4** `GET /api/library/collections`、`POST /api/library/refresh`
 - **D5** `DELETE /api/library/tracks/{id}`：删除 NAS 上的曲目。只接受曲库缓存里已有的 id，路径与「文件必须在下载目录内」由上游校验；成功后作废整库缓存。上游对「文件已不存在」回 400，网关翻成 404 而不是 502——删歌撞到已删文件不是「连不上 NAS」
-- **D3 补全**：`GET /api/cover?id=` 走上游 `/music/local_music/cover`，本地曲目能取到内嵌封面
+- **D3 补全**：`GET /api/cover?id=` 走上游 `/music/local_music/cover`，本地曲目按 id 取内嵌封面/同名图片。**本地曲目一律按 id 取**——上游列表里的 cover 字段是相对路径或内网地址，走 `/api/cover?url=` 必然被校验拦掉（0.5.1 及之前 NAS 曲目封面全空就是因为这个）
+- **D3 在线兜底**（0.5.2）：本地曲目既没有内嵌封面也没有同名图片时，按「歌名 + 歌手」去在线库匹配一张，命中后按「歌名+歌手」缓存（命中 7 天 / 未命中 10 分钟）。歌词同理：`/api/lyric/local/{id}` 上游没有内嵌/同名 lrc 时在线补一份。**只在那首歌被播放时触发，不做整库预匹配**
 - **G2** `GET /api/selfcheck`：三个固定用例验证上游页面结构（搜索 ≥20 首、榜单 ≥7 分组、库非空）
 
 未做（P1/P2，按方案）：E 平台账号扫码登录、缓存分层。
