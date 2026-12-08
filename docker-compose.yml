@@ -39,6 +39,12 @@ services:
       # 命名卷：容器重建、重新 pull 镜像都不会丢。千万别省这一行，
       # 否则备份只存在容器里，下一次 docker compose up -d 就没了。
       - gateway-state:/data
+      # 想让它跟着你自己的备份走，可以改用目录绑定（二选一，注释掉上面那行）：
+      #   - ./data/gateway:/data
+      # 但绑定目录**必须先建好并给 uid 10001 写权限**，否则容器里那个非 root
+      # 用户写不进去，App 备份会报「服务器没开启数据目录」：
+      #   mkdir -p data/gateway && sudo chown 10001:10001 data/gateway
+      # 相对路径是相对 compose 文件所在目录的，compose 文件别随便挪位置。
 
     ports:
       # 左边是宿主机端口，和 music-dl 的 8080 错开。被占用了改左边的数字
