@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/xianer235/musicdl-gateway/internal/httpx"
@@ -103,9 +104,15 @@ func (h *collectionsHandler) songs(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]item, 0, len(raw))
 	for _, s := range raw {
+		cover := coverPath(s.Cover)
+		// 本地曲目上游常常不给 cover，回落成按 id 取内嵌封面。
+		// 在线曲目不能走这条路（id 不在本地库里，必然 404）。
+		if cover == "" && strings.EqualFold(s.Source, "local") {
+			cover = localCoverPath(s.ID, "")
+		}
 		out = append(out, item{
 			ID: s.ID, Source: s.Source, Title: s.Name, Artist: s.Artist,
-			Album: s.Album, Cover: coverPath(s.Cover), Duration: s.Duration, Extra: s.Extra,
+			Album: s.Album, Cover: cover, Duration: s.Duration, Extra: s.Extra,
 		})
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"songs": out})

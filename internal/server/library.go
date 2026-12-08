@@ -191,7 +191,7 @@ func toDTO(t Track) trackDTO {
 		Artist:      t.Artist,
 		Album:       t.Album,
 		Duration:    t.Duration,
-		Cover:       coverPath(t.Cover),
+		Cover:       localCoverPath(t.ID, t.Cover),
 		Extra:       t.Extra,
 		PreviewOnly: false,
 		Filename:    t.Filename,
@@ -209,6 +209,22 @@ func coverPath(raw string) string {
 		return ""
 	}
 	return "/api/cover?url=" + url.QueryEscape(raw)
+}
+
+// localCoverPath 是本地曲目专用的封面路径。
+//
+// 上游 local_music 列表里的 cover 常常是空串（文件明明内嵌了封面），
+// 只把上游字段搬过来会让 App 一律显占位图。这里在为空时回落到
+// `/api/cover?id=<曲目id>`——那条路走上游 /music/local_music/cover，
+// 会从内嵌标签或同名图片文件现取，正是 App 需要的那张图。
+func localCoverPath(id, rawCover string) string {
+	if p := coverPath(rawCover); p != "" {
+		return p
+	}
+	if id == "" {
+		return ""
+	}
+	return "/api/cover?id=" + url.QueryEscape(id)
 }
 
 // ---- handlers ----
@@ -339,7 +355,7 @@ func (h *libraryHandler) servePlay(w http.ResponseWriter, r *http.Request) {
 			"title":  t.Name,
 			"artist": t.Artist,
 			"album":  t.Album,
-			"cover":  coverPath(t.Cover),
+			"cover":  localCoverPath(t.ID, t.Cover),
 		},
 	})
 }

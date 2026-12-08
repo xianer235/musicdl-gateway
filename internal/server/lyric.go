@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -59,9 +60,11 @@ func (h *lyricHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	lrc := strings.TrimSpace(string(body))
 	// 上游对无歌词的固定返回，归一成 null，让 App 显示"这首歌没有歌词"。
 	if lrc == "" || strings.Contains(lrc, "纯音乐 / 无歌词") {
+		slog.Info("歌词为空", "source", source, "id", id, "upstream_status", resp.StatusCode)
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"lrc": nil})
 		return
 	}
+	slog.Info("歌词已返回", "source", source, "id", id, "chars", len([]rune(lrc)))
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"lrc":    lrc,
 		"format": resp.Header.Get("X-Lyric-Format"),
