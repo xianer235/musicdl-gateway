@@ -35,6 +35,36 @@ func TestCollections(t *testing.T) {
 	}
 }
 
+// 回归：onclick 里的 cover 是上游绝对地址，不能覆盖 img src 已经转好的
+// 网关代理路径，否则客户端拿到绝对 URL 无法签名，专辑/歌单封面全空。
+func TestCollectionsCoverUsesProxyPath(t *testing.T) {
+	proxy := func(raw string) string { return "/api/cover?url=" + raw }
+	items, err := Collections(samplePlaylists, proxy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := proxy("https://img.example.com/c.jpg")
+	if items[0].Cover != want {
+		t.Errorf("封面应走代理路径，got %q want %q", items[0].Cover, want)
+	}
+}
+
+// img 没给出封面时，才从 onclick 的 cover 参数兜底，且同样转代理路径。
+func TestCollectionsCoverFallbackToOnclick(t *testing.T) {
+	html := `<div class="playlist-card" onclick="navigateTo('/music/album?id=9&amp;source=netease&amp;cover=https%3A%2F%2Fimg.example.com%2Ffallback.jpg')">
+ <div class="playlist-title">兜底封面</div>
+</div>`
+	proxy := func(raw string) string { return "/api/cover?url=" + raw }
+	items, err := Collections(html, proxy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := proxy("https://img.example.com/fallback.jpg")
+	if items[0].Cover != want {
+		t.Errorf("兜底封面应走代理路径，got %q want %q", items[0].Cover, want)
+	}
+}
+
 const sampleToplists = `<section class="category-panel toplist-panel">
  <div class="category-source-tabs">
   <button class="category-source-tab" data-target="toplist-panel-netease">

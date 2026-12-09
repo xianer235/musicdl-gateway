@@ -65,7 +65,16 @@ func Collections(html string, coverURL func(string) string) ([]Collection, error
 				c.ID = q.Get("id")
 				c.Source = q.Get("source")
 				c.Description = q.Get("description")
-				c.Cover = q.Get("cover")
+				// 上游把封面原始地址写进 onclick 的 cover 参数，而 img src 已经被
+				// coverURL 转成网关代理路径。这里不能直接用原始地址覆盖，否则
+				// 客户端拿到绝对 URL 后无法签名、封面全空。只有 img 没取到封面
+				// 时才用 onclick 的参数兜底，并且同样转成代理路径。
+				if raw := q.Get("cover"); raw != "" && c.Cover == "" {
+					c.Cover = raw
+					if coverURL != nil {
+						c.Cover = coverURL(raw)
+					}
+				}
 				c.Creator = q.Get("creator")
 				if n := q.Get("track_count"); n != "" {
 					c.TrackCount, _ = strconv.Atoi(n)
