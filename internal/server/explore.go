@@ -297,8 +297,8 @@ func (h *exploreHandler) playlistCategories(w http.ResponseWriter, r *http.Reque
 		httpx.WriteError(w, r, err)
 		return
 	}
-	// 分类页结构与歌单卡片一致，复用 Collections 解析（名称/封面/id/source）。
-	items, err := parse.Collections(html, h.coverURL)
+	// 分类页是 .category-chip 链接，不是 .playlist-card，必须单独解析。
+	items, err := parse.PlaylistCategories(html)
 	if err != nil {
 		httpx.WriteError(w, r, httpx.ErrUpstreamParseFailed.Wrap(err))
 		return
@@ -313,15 +313,19 @@ func (h *exploreHandler) categoryPlaylists(w http.ResponseWriter, r *http.Reques
 	if categoryID == "" {
 		categoryID = r.URL.Query().Get("category_id")
 	}
-	if source == "" || categoryID == "" {
-		httpx.WriteError(w, r, httpx.ErrInvalidRequest.Wrap(fmt.Errorf("缺少 source 或 categoryId")))
+	if source == "" {
+		httpx.WriteError(w, r, httpx.ErrInvalidRequest.Wrap(fmt.Errorf("缺少 source")))
 		return
 	}
+	// categoryID 允许为空：music-dl 的「全部」分类 href 就不带 category_id，
+	// 上游各源会自己兜底（网易云→"全部"、QQ→"10000000"、咪咕→"华语"）。
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
 	q := url.Values{}
 	q.Set("source", source)
-	q.Set("category_id", categoryID)
+	if categoryID != "" {
+		q.Set("category_id", categoryID)
+	}
 	if name := r.URL.Query().Get("categoryName"); name != "" {
 		q.Set("category_name", name)
 	}

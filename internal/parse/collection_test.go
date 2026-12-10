@@ -35,6 +35,53 @@ func TestCollections(t *testing.T) {
 	}
 }
 
+// 回归：上游模板把 URL 放在 onclick 的 JS 字符串上下文，html/template 会把
+// & 转成 \u0026、/ 转成 \/。以前解析器不认这种形态，导致 ID/source 全空、
+// creator 拼成一长串、卡片被误判成本地（App 显示「服务器库」、点开空白）。
+// 这里是按 html/template 实际渲染结果写的，必须保持能通过。
+const sampleJSContextHTML = `<div class="playlist-card" onclick="navigateTo('\/music\/album?creator=%E5%91%A8%E6%9D%B0%E4%BC%A6\u0026id=123\u0026name=%E6%B5%8B%E8%AF%95%E4%B8%93%E8%BE%91\u0026source=netease\u0026track_count=10')">
+ <div class="playlist-cover"><img src="https://img.example.com/c.jpg"></div>
+ <div class="playlist-meta">
+  <div class="playlist-title">测试专辑</div>
+  <div class="playlist-author"><i class="fa-regular fa-user"></i> 周杰伦</div>
+ </div>
+</div>`
+
+func TestCollectionsJSContextEscaping(t *testing.T) {
+	items, err := Collections(sampleJSContextHTML, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("want 1, got %d", len(items))
+	}
+	it := items[0]
+	if it.ID != "123" || it.Source != "netease" {
+		t.Errorf("ID/source 解析错误: %+v", it)
+	}
+	if it.Creator != "周杰伦" {
+		t.Errorf("作者被 query 污染: %q", it.Creator)
+	}
+	if it.TrackCount != 10 {
+		t.Errorf("曲目数错误: %d", it.TrackCount)
+	}
+}
+
+// 回归：本地歌单的链接不带 source 参数，必须标成 local，
+// 否则 App 会显示「未知平台」。
+func TestCollectionsLocalPlaylistWithoutSource(t *testing.T) {
+	html := `<div class="playlist-card" onclick="navigateTo('\/music\/collection?id=42')">
+ <div class="playlist-title">我的自建歌单</div>
+</div>`
+	items, err := Collections(html, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].ID != "42" || items[0].Source != "local" {
+		t.Fatalf("本地歌单解析错误: %+v", items)
+	}
+}
+
 // 回归：onclick 里的 cover 是上游绝对地址，不能覆盖 img src 已经转好的
 // 网关代理路径，否则客户端拿到绝对 URL 无法签名，专辑/歌单封面全空。
 func TestCollectionsCoverUsesProxyPath(t *testing.T) {

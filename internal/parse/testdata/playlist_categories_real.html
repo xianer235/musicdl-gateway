@@ -1,0 +1,86 @@
+
+
+
+
+<section class="category-panel">
+    <header class="category-panel-header">
+        <div class="category-panel-title">
+            <h2><i class="fa-solid fa-table-cells-large"></i> 歌单分类</h2>
+            <p>选择音乐源，挑选喜欢的分类，进入对应歌单列表。</p>
+        </div>
+    </header>
+
+    <div class="category-source-tabs" role="tablist">
+        
+        <button type="button"
+            class="category-source-tab is-active"
+            role="tab"
+            data-target="category-panel-netease"
+            onclick="switchCategorySource(this)">
+            <span class="category-source-tab-name">网易云音乐</span>
+            <span class="category-source-tab-count">3</span>
+        </button>
+        
+        <button type="button"
+            class="category-source-tab"
+            role="tab"
+            data-target="category-panel-qq"
+            onclick="switchCategorySource(this)">
+            <span class="category-source-tab-name">QQ音乐</span>
+            <span class="category-source-tab-count">2</span>
+        </button>
+        
+    </div>
+
+    <div class="category-source-panels">
+        
+        <div class="category-source-panel is-active" id="category-panel-netease" role="tabpanel">
+            
+            <div class="category-group">
+                <div class="category-group-title"><span>热门</span></div>
+                <div class="category-chip-list">
+                    
+                    <a class="category-chip is-hot" href="/music/category_playlists?category_name=%E5%85%A8%E9%83%A8&amp;source=netease" onclick="event.preventDefault(); navigateTo(this.href)">
+                        <span class="category-chip-name">全部</span>
+                        <span class="category-chip-tag">HOT</span>
+                    </a>
+                    
+                    <a class="category-chip is-hot" href="/music/category_playlists?category_id=%E6%B5%81%E8%A1%8C&amp;category_name=%E6%B5%81%E8%A1%8C&amp;source=netease" onclick="event.preventDefault(); navigateTo(this.href)">
+                        <span class="category-chip-name">流行</span>
+                        <span class="category-chip-tag">HOT</span>
+                    </a>
+                    
+                    <a class="category-chip" href="/music/category_playlists?category_id=%E6%91%87%E6%BB%9A&amp;category_name=%E6%91%87%E6%BB%9A&amp;source=netease" onclick="event.preventDefault(); navigateTo(this.href)">
+                        <span class="category-chip-name">摇滚</span>
+                        
+                    </a>
+                    
+                </div>
+            </div>
+            
+        </div>
+        
+        <div class="category-source-panel" id="category-panel-qq" role="tabpanel">
+            
+            <div class="category-group">
+                <div class="category-group-title"><span>语种</span></div>
+                <div class="category-chip-list">
+                    
+                    <a class="category-chip" href="/music/category_playlists?category_name=%E5%85%A8%E9%83%A8&amp;source=qq" onclick="event.preventDefault(); navigateTo(this.href)">
+                        <span class="category-chip-name">全部</span>
+                        
+                    </a>
+                    
+                    <a class="category-chip" href="/music/category_playlists?category_id=5&amp;category_name=%E5%8D%8E%E8%AF%AD&amp;source=qq" onclick="event.preventDefault(); navigateTo(this.href)">
+                        <span class="category-chip-name">华语</span>
+                        
+                    </a>
+                    
+                </div>
+            </div>
+            
+        </div>
+        
+    </div>
+</section>
+

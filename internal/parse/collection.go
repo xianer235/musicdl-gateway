@@ -64,6 +64,10 @@ func Collections(html string, coverURL func(string) string) ([]Collection, error
 			if q := extractNavigateQuery(onclick); q != nil {
 				c.ID = q.Get("id")
 				c.Source = q.Get("source")
+				// 本地歌单链接是 /music/collection?id=...，不带 source 参数。
+				if c.Source == "" && strings.Contains(onclick, "collection") {
+					c.Source = "local"
+				}
 				c.Description = q.Get("description")
 				// 上游把封面原始地址写进 onclick 的 cover 参数，而 img src 已经被
 				// coverURL 转成网关代理路径。这里不能直接用原始地址覆盖，否则
@@ -75,7 +79,10 @@ func Collections(html string, coverURL func(string) string) ([]Collection, error
 						c.Cover = coverURL(raw)
 					}
 				}
-				c.Creator = q.Get("creator")
+				// 分类页等卡片没有 creator 参数，别把 DOM 里读到的作者清掉。
+				if creator := q.Get("creator"); creator != "" {
+					c.Creator = creator
+				}
 				if n := q.Get("track_count"); n != "" {
 					c.TrackCount, _ = strconv.Atoi(n)
 				}
@@ -155,6 +162,13 @@ func Toplists(html string, coverURL func(string) string) ([]ToplistGroup, error)
 }
 
 // extractNavigateQuery 从 onclick="navigateTo('/music/playlist?...')" 里取 query。
+//
+// 上游模板把 URL 放在 JS 字符串上下文（onclick="navigateTo('{{ .URL }}')"），
+// html/template 会做 JS 转义：& → \u0026、/ → \/、' → \u0027 等。
+// 如果直接交给 url.Parse，整条 query 会被当成一个键的值：
+// creator="周杰伦\u0026id=123\u0026source=netease..."，ID 和 source 全空，
+// 卡片被误判成本地歌单（App 显示「服务器库」）、点开跳到空白歌曲列表。
+// 所以先还原 JS 转义，再解析 URL。
 func extractNavigateQuery(onclick string) url.Values {
 	start := strings.Index(onclick, "navigateTo(")
 	if start < 0 {
@@ -178,12 +192,27 @@ func extractNavigateQuery(onclick string) url.Values {
 			break
 		}
 	}
-	u, err := url.Parse(rest[:end])
+	// 还原 JS 字符串转义。顺序无关：strings.Replacer 一次性扫描，
+	// 不会二次处理替换结果。
+	rest = jsContextReplacer.Replace(rest[:end])
+	u, err := url.Parse(rest)
 	if err != nil {
 		return nil
 	}
 	return u.Query()
 }
+
+// jsContextReplacer 覆盖 html/template 在 JS 字符串上下文里的常见转义。
+// 上游实际用到的是 \u0026（分隔 query）和 \/（路径斜杠），其余是同一套
+// 转义表的成员，一并还原，避免以后模板换个写法又失效。
+var jsContextReplacer = strings.NewReplacer(
+	`\u0026`, "&", // &
+	`\u0027`, "'", // '
+	`\u0022`, `"`, // "
+	`\u003C`, "<", // <
+	`\u003E`, ">", // >
+	`\/`, "/",
+)
 
 func cleanText(s string) string {
 	s = strings.ReplaceAll(s, "\u00a0", " ")
