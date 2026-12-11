@@ -71,6 +71,31 @@ App 与 music-dl 之间的聚合网关。App 只跟它说话，由它维护上�
 缺 `GATEWAY_TOKEN` 会直接启动失败（宁可起不来，也不要跑出一个用默认令牌的服务）。
 没配账号密码仍能启动，但 healthz 显示 `degraded`，后续下载类接口会返回 503 —— 方便你一眼看出是"配置没填"而不是"程序坏了"。
 
+### 备份目录（App 歌单备份）
+
+配了 `GATEWAY_DATA_DIR` 之后，备份写在 `<目录>/app-state/<名字>.json`，
+例如 `/data/app-state/playlists.json`。**没配就一个文件都不会生成**，
+`/api/app-state/*` 直接返回 503 —— 宁可报错，也不假装存上了。
+
+`/healthz` 里有一段 `storage` 回答"现在到底能不能存"，App 的备份页直接显示它：
+
+```json
+"storage": { "configured": true, "writable": true, "path": "/data/app-state" }
+```
+
+| 情况 | 字段 | 含义 |
+|---|---|---|
+| 没设环境变量 | `configured: false` | 容器里没有数据卷，备份无处可存 |
+| 目录建不出 / 写不进 | `writable: false` + `problem` | **多半是权限**，见下 |
+| 正常 | `configured: true, writable: true` | 备份文件就在 `path` 里 |
+
+**权限这一条最容易踩**：镜像以 uid `10001`（非 root）运行。
+
+- 用命名卷（`volumes: - gateway-state:/data`）：docker 会沿用镜像里 `/data`
+  的属主，**不用额外处理**；
+- 用 bind mount（`- ./gateway-data:/data`）：宿主机新建的目录属主是 root，
+  容器里写不进，先 `sudo chown -R 10001:10001 ./gateway-data`。
+
 ## 本机跑起来（不需要 NAS）
 
 需要 Go 1.22+。本机装在 `~/development/go`，PATH 已加进 `~/.zshrc`。

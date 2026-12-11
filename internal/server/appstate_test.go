@@ -4,8 +4,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/xianer235/musicdl-gateway/internal/httpx"
 )
 
 // newAppStateServer 装一个只管 app-state 的小 mux，鉴权直接用真 token。
@@ -142,5 +146,88 @@ func TestAppStateWithoutDataDirIs503(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "storage_unavailable") {
 		t.Fatalf("503 要带 storage_unavailable 错误码，实际 %s", rec.Body.String())
+	}
+}
+
+// healthz 的 storage 段要能区分三种情况：没配、配了能写、配了写不进。
+// 用户按 App 的提示去 NAS 上改 compose，靠的就是这个字段。
+func TestAppStateStatusReportsStorage(t *testing.T) {
+	t.Run("没配数据目录", func(t *testing.T) {
+		h := &appStateHandler{}
+		got := h.status()
+		if got.Configured || got.Writable {
+			t.Fatalf("未配置时不该报可用：%+v", got)
+		}
+		if got.Problem == "" {
+			t.Fatal("未配置时要给出原因")
+		}
+	})
+
+	t.Run("配了且能写", func(t *testing.T) {
+		dir := t.TempDir()
+		h := &appStateHandler{dir: dir}
+		got := h.status()
+		if !got.Configured || !got.Writable {
+			t.Fatalf("临时目录应可写：%+v", got)
+		}
+		if got.Path == "" || got.Problem != "" {
+			t.Fatalf("可写时要有路径、没有问题描述：%+v", got)
+		}
+		// 探针文件不能留在目录里。
+		entries, err := os.ReadDir(filepath.Join(dir, appStateDirName))
+		if err != nil {
+			t.Fatalf("读目录失败: %v", err)
+		}
+		if len(entries) != 0 {
+			t.Fatalf("探测后不应留下文件，实际 %d 个", len(entries))
+		}
+	})
+
+	t.Run("配了但建不出目录", func(t *testing.T) {
+		// 拿一个普通文件当数据目录：MkdirAll 必然失败，且不依赖跑测试的用户身份
+		// （chmod 0555 对 root 无效，CI 与本机结论会不一致）。
+		file := filepath.Join(t.TempDir(), "not-a-dir")
+		if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+			t.Fatalf("准备文件失败: %v", err)
+		}
+		h := &appStateHandler{dir: file}
+		got := h.status()
+		if !got.Configured || got.Writable {
+			t.Fatalf("建不出目录时不该报可写：%+v", got)
+		}
+		if got.Problem == "" {
+			t.Fatal("要给出原因")
+		}
+	})
+
+	t.Run("结果会缓存", func(t *testing.T) {
+		h := &appStateHandler{dir: t.TempDir()}
+		first := h.status()
+		// 缓存期内把目录删掉也不会重算：避免每次 /healthz 都写盘。
+		if err := os.RemoveAll(h.dir); err != nil {
+			t.Fatalf("删目录失败: %v", err)
+		}
+		if second := h.status(); second != first {
+			t.Fatalf("30 秒内应返回缓存，first=%+v second=%+v", first, second)
+		}
+	})
+}
+
+// 没配目录时的提示必须写明「怎么改」，不能只说「没开启」。
+func TestAppStateErrorHintsAreActionable(t *testing.T) {
+	h := &appStateHandler{}
+	_, err := h.root()
+	if err == nil {
+		t.Fatal("未配置时应返回错误")
+	}
+	apiErr, ok := httpx.As(err)
+	if !ok {
+		t.Fatalf("错误类型不对: %T", err)
+	}
+	if apiErr.Code != httpx.CodeStorageUnavailable {
+		t.Fatalf("错误码 = %s，期望 %s", apiErr.Code, httpx.CodeStorageUnavailable)
+	}
+	if !strings.Contains(apiErr.Hint, "GATEWAY_DATA_DIR") {
+		t.Fatalf("提示里要写清环境变量名，实际 %q", apiErr.Hint)
 	}
 }

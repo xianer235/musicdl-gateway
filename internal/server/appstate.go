@@ -43,15 +43,92 @@ type appStateRecord struct {
 type appStateHandler struct {
 	dir string
 	mu  sync.Mutex
+
+	// status 自检结果缓存：/healthz 会被 App 的「测试连接」频繁调用，
+	// 每次都在数据卷上写一个探针文件没必要。
+	statusAt    time.Time
+	statusValue appStateStatus
+}
+
+// appStateStatus 是 /healthz 里的 storage 段：备份目录到底能不能用。
+//
+// 为什么要暴露它：备份失败时 App 只能看到「服务器没有开启数据目录」，
+// 用户跑去 NAS 上翻目录，却分不清是「没配环境变量」还是「卷挂了但写不进」
+// （bind mount 的属主是 root 时，容器里的 uid 10001 就会写失败）。
+// 这里把两种情况分开报，App 才能直接说下一步改哪。
+type appStateStatus struct {
+	// Configured 表示设了 GATEWAY_DATA_DIR。
+	Configured bool `json:"configured"`
+	// Writable 表示真的能建目录、能写文件（写过探针并删掉）。
+	Writable bool `json:"writable"`
+	// Path 是备份文件所在目录，方便用户直接去看。
+	Path string `json:"path,omitempty"`
+	// Problem 是给人看的一句话，可写时为空。
+	Problem string `json:"problem,omitempty"`
+}
+
+// appStateProbeTTL 是自检结果的有效期。用户改完 compose 重启容器就会重算，
+// 留着 30 秒只是为了让连点几次「测试连接」不重复写盘。
+const appStateProbeTTL = 30 * time.Second
+
+// status 返回备份目录状态，必要时写一个探针文件验证可写性。
+func (h *appStateHandler) status() appStateStatus {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	if !h.statusAt.IsZero() && time.Since(h.statusAt) < appStateProbeTTL {
+		return h.statusValue
+	}
+
+	value := appStateStatus{}
+	if h.dir == "" {
+		value.Problem = "没有设置 GATEWAY_DATA_DIR，备份没地方存"
+	} else {
+		value.Configured = true
+		value.Path = filepath.Join(h.dir, appStateDirName)
+		root, err := h.root()
+		switch {
+		case err != nil:
+			value.Problem = "建不出备份目录，多半是 /data 的权限"
+		default:
+			probe := filepath.Join(root, ".probe")
+			if err := os.WriteFile(probe, []byte("ok"), 0o600); err != nil {
+				value.Problem = "备份目录写不进去，多半是 /data 的权限"
+			} else {
+				_ = os.Remove(probe)
+				value.Writable = true
+			}
+		}
+	}
+
+	h.statusAt = time.Now()
+	h.statusValue = value
+	return value
+}
+
+// stateStorageError 复制一份 ErrStateStorage 并换上更具体的说明。
+//
+// 预定义错误是包级单例，不能直接改字段（并发共享会串台）。
+func stateStorageError(message, hint string) *httpx.Error {
+	clone := *httpx.ErrStateStorage
+	clone.Message = message
+	clone.Hint = hint
+	return &clone
 }
 
 func (h *appStateHandler) root() (string, error) {
 	if h.dir == "" {
-		return "", httpx.ErrStateStorage.Wrap(errors.New("GATEWAY_DATA_DIR 未配置"))
+		return "", stateStorageError(
+			"服务器没有开启数据目录，暂时存不了备份",
+			"给网关容器挂一个卷，并设置 GATEWAY_DATA_DIR=/data，然后重启容器",
+		).Wrap(errors.New("GATEWAY_DATA_DIR 未配置"))
 	}
 	root := filepath.Join(h.dir, appStateDirName)
 	if err := os.MkdirAll(root, 0o755); err != nil {
-		return "", httpx.ErrStateStorage.Wrap(err)
+		return "", stateStorageError(
+			"服务器建不出备份目录",
+			"检查 /data 的权限：容器内以 uid 10001 写入。bind mount 要先 chown 10001:10001，或改用命名卷 gateway-state",
+		).Wrap(err)
 	}
 	return root, nil
 }
@@ -94,7 +171,10 @@ func (h *appStateHandler) get(w http.ResponseWriter, r *http.Request) {
 	record, err := h.read(name)
 	h.mu.Unlock()
 	if err != nil {
-		httpx.WriteError(w, r, httpx.ErrStateStorage.Wrap(err))
+		httpx.WriteError(w, r, stateStorageError(
+			"备份读写出错，暂时存不了",
+			"检查 /data 的权限：容器内以 uid 10001 写入，bind mount 要先 chown 10001:10001，或改用命名卷 gateway-state",
+		).Wrap(err))
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, record)
@@ -130,7 +210,10 @@ func (h *appStateHandler) put(w http.ResponseWriter, r *http.Request) {
 
 	current, err := h.read(name)
 	if err != nil {
-		httpx.WriteError(w, r, httpx.ErrStateStorage.Wrap(err))
+		httpx.WriteError(w, r, stateStorageError(
+			"备份读写出错，暂时存不了",
+			"检查 /data 的权限：容器内以 uid 10001 写入，bind mount 要先 chown 10001:10001，或改用命名卷 gateway-state",
+		).Wrap(err))
 		return
 	}
 	if request.BaseRev != current.Rev {
@@ -157,7 +240,10 @@ func (h *appStateHandler) put(w http.ResponseWriter, r *http.Request) {
 		Data:      request.Data,
 	}
 	if err := h.write(next); err != nil {
-		httpx.WriteError(w, r, httpx.ErrStateStorage.Wrap(err))
+		httpx.WriteError(w, r, stateStorageError(
+			"备份读写出错，暂时存不了",
+			"检查 /data 的权限：容器内以 uid 10001 写入，bind mount 要先 chown 10001:10001，或改用命名卷 gateway-state",
+		).Wrap(err))
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, next)

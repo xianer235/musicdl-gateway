@@ -21,6 +21,9 @@ type healthHandler struct {
 	upstream *upstream.Client
 	version  string
 	started  time.Time
+	// storage 是 App 备份目录的 handler，用它自查「备份到底能不能存」。
+	// 可为 nil（单元测试里只关心上游时）。
+	storage *appStateHandler
 }
 
 type healthResponse struct {
@@ -29,6 +32,9 @@ type healthResponse struct {
 	Time          time.Time      `json:"time"`
 	UptimeSeconds int64          `json:"uptimeSeconds"`
 	Upstream      upstreamHealth `json:"upstream"`
+	// Storage 回答「歌单备份能存在哪、现在能不能写」。
+	// 备份失败时 App 靠它区分「没配目录」和「目录写不进」。
+	Storage *appStateStatus `json:"storage,omitempty"`
 }
 
 type upstreamHealth struct {
@@ -71,12 +77,21 @@ func (h *healthHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		status = "degraded"
 	}
 
+	// 备份目录状态不算进 status：存不了备份不影响听歌，
+	// 但 App 要能看到「为什么备份失败」，所以单独一段报出来。
+	var storage *appStateStatus
+	if h.storage != nil {
+		value := h.storage.status()
+		storage = &value
+	}
+
 	httpx.WriteJSON(w, http.StatusOK, healthResponse{
 		Status:        status,
 		Version:       h.version,
 		Time:          time.Now(),
 		UptimeSeconds: int64(time.Since(h.started).Seconds()),
 		Upstream:      uh,
+		Storage:       storage,
 	})
 }
 

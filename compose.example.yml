@@ -44,6 +44,11 @@ services:
     volumes:
       # App 备份（歌单）的存放位置。少了这一行，备份只活在容器里，
       # 下一次 up -d 重建就没了。
+      #
+      # 用命名卷（下面 volumes: 里声明的那个）：权限自动对，推荐。
+      # 换成 bind mount（./gateway-data:/data）时要先
+      #   sudo chown -R 10001:10001 ./gateway-data
+      # 否则容器内 uid 10001 写不进，备份接口返回 503。
       - gateway-state:/data
     ports:
       # 只有网关需要暴露到宿主机，App 连这个端口

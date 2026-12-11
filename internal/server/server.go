@@ -41,10 +41,15 @@ func New(d Deps) http.Handler {
 		_, _ = w.Write([]byte("ok"))
 	})
 
+	// App 备份的落盘位置。这里先建出来给 /healthz 用（它会自查目录是否可写），
+	// 下面的 /api/app-state 复用同一个 handler，状态缓存和写锁都是同一份。
+	appState := &appStateHandler{dir: d.Config.DataDir}
+
 	health := &healthHandler{
 		upstream: d.Upstream,
 		version:  d.Version,
 		started:  d.Started,
+		storage:  appState,
 	}
 	mux.Handle("GET /healthz", requireAuth(health))
 
@@ -135,8 +140,8 @@ func New(d Deps) http.Handler {
 	mux.Handle("GET /api/play/{source}/{id}", requireAuth(play))
 
 	// App 自己的数据备份（歌单）：本地是真相，这里只做异地存一份。
+	// handler 在文件开头就建好了（/healthz 要用它自查目录），这里直接复用。
 	// 没配 GATEWAY_DATA_DIR 时返回 503 + 明确的处理办法，不静默丢数据。
-	appState := &appStateHandler{dir: d.Config.DataDir}
 	mux.Handle("GET /api/app-state/{name}", requireAuth(http.HandlerFunc(appState.get)))
 	mux.Handle("PUT /api/app-state/{name}", requireAuth(http.HandlerFunc(appState.put)))
 
