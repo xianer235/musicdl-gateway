@@ -54,10 +54,10 @@ func Collections(html string, coverURL func(string) string) ([]Collection, error
 		if a := s.Find(".playlist-author").First().Text(); a != "" {
 			c.Creator = cleanText(a)
 		}
-		if img, ok := s.Find(".playlist-cover img").Attr("src"); ok {
-			c.Cover = img
+		if raw := coverSrc(s); raw != "" {
+			c.Cover = raw
 			if coverURL != nil {
-				c.Cover = coverURL(img)
+				c.Cover = coverURL(raw)
 			}
 		}
 		if onclick, ok := s.Attr("onclick"); ok {
@@ -100,6 +100,51 @@ func Collections(html string, coverURL func(string) string) ([]Collection, error
 		out = append(out, c)
 	})
 	return out, nil
+}
+
+// coverSrc 从一张卡片里取封面地址。
+//
+// 只认 `.playlist-cover img` 的 src 会漏两类页面（2026-12-12 用户反馈
+// 「分类歌单点进去没有封面」就是这么来的）：
+//   - 懒加载：src 是 1px 的 data: 占位图，真地址在 data-src / data-original；
+//   - 模板差异：分类页的卡片没有 .playlist-cover，图直接是卡片里的 <img>，
+//     或者写在 .playlist-cover 的 background-image 上。
+//
+// 顺序：先按封面容器找，再退到卡片里第一张图；每个候选都跳过 data: 占位。
+func coverSrc(card *goquery.Selection) string {
+	img := card.Find(".playlist-cover img").First()
+	if img.Length() == 0 {
+		img = card.Find("img").First()
+	}
+	if img.Length() > 0 {
+		for _, attr := range []string{"src", "data-src", "data-original"} {
+			v := strings.TrimSpace(img.AttrOr(attr, ""))
+			if v == "" || strings.HasPrefix(v, "data:") {
+				continue
+			}
+			return v
+		}
+	}
+	style, ok := card.Find(".playlist-cover").First().Attr("style")
+	if !ok {
+		return ""
+	}
+	return cssImageURL(style)
+}
+
+// cssImageURL 从 `background-image: url("…")` 里取出地址。
+func cssImageURL(style string) string {
+	const marker = "url("
+	i := strings.Index(style, marker)
+	if i < 0 {
+		return ""
+	}
+	rest := style[i+len(marker):]
+	end := strings.IndexByte(rest, ')')
+	if end < 0 {
+		return ""
+	}
+	return strings.Trim(rest[:end], " \"'")
 }
 
 // Toplists 解析 /toplists 页面的平台 tab + 榜单卡片。

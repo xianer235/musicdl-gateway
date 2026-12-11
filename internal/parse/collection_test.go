@@ -146,3 +146,46 @@ func TestToplists(t *testing.T) {
 		t.Errorf("榜单条目错误: %+v", item)
 	}
 }
+
+// 分类歌单页（/music/category_playlists）的卡片是懒加载：src 是 1px 占位图，
+// 真封面在 data-src。只认 src 会让整页卡片没有封面（用户在 2.0.24 上看到的）。
+func TestCollectionsCoverFromLazyDataSrc(t *testing.T) {
+	html := `<div class="playlist-card" onclick="navigateTo('/music/playlist?id=77&amp;source=netease')">
+ <div class="playlist-cover"><img src="data:image/gif;base64,R0lGOD" data-src="https://img.example.com/lazy.jpg"></div>
+</div>`
+	proxy := func(raw string) string { return "/api/cover?url=" + raw }
+	items, err := Collections(html, proxy)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("解析失败：err=%v items=%d", err, len(items))
+	}
+	if want := "/api/cover?url=https://img.example.com/lazy.jpg"; items[0].Cover != want {
+		t.Errorf("懒加载封面未取到，got %q want %q", items[0].Cover, want)
+	}
+}
+
+// 模板没有 .playlist-cover 容器时，退到卡片里第一张图；也没有图就用
+// background-image。两者都为空的卡片保持空封面，不抛错。
+func TestCollectionsCoverFallsBackToAnyImgOrBackground(t *testing.T) {
+	html := `<div class="playlist-card" onclick="navigateTo('/music/playlist?id=1&amp;source=netease')">
+ <div class="playlist-title">无容器封面</div><img data-src="https://img.example.com/plain.jpg">
+</div>
+<div class="playlist-card" onclick="navigateTo('/music/playlist?id=2&amp;source=netease')">
+ <div class="playlist-cover" style="background-image: url('https://img.example.com/bg.jpg')"></div>
+</div>
+<div class="playlist-card" onclick="navigateTo('/music/playlist?id=3&amp;source=netease')">
+ <div class="playlist-title">完全没有图</div>
+</div>`
+	items, err := Collections(html, nil)
+	if err != nil || len(items) != 3 {
+		t.Fatalf("解析失败：err=%v items=%d", err, len(items))
+	}
+	if got := items[0].Cover; got != "https://img.example.com/plain.jpg" {
+		t.Errorf("未退到卡片内任意 img，got %q", got)
+	}
+	if got := items[1].Cover; got != "https://img.example.com/bg.jpg" {
+		t.Errorf("未解析 background-image，got %q", got)
+	}
+	if got := items[2].Cover; got != "" {
+		t.Errorf("没图时应为空，got %q", got)
+	}
+}
